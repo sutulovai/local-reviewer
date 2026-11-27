@@ -604,3 +604,78 @@ test("findingCitation returns the first path:line citation of a finding", () => 
   assert.equal(findingCitation("see `src/timeout.ts:12` first, then src/other.ts:3"), "src/timeout.ts:12");
   assert.equal(findingCitation("no location here"), null);
 });
+
+test("a bold numbered finding under the findings heading counts and loses its bold marker", () => {
+  const report = [
+    "Review: four defects found.",
+    "",
+    "## Findings",
+    "",
+    "**1. `src/Ops.kt:260` — docker failure**",
+    "Trigger: docker exits non-zero.",
+    "**2. `src/Ops.kt:270` — empty result**",
+    "Trigger: no services are listed.",
+    "",
+    "## Not verified",
+    "",
+    "- Nothing else came up.",
+  ].join("\n");
+  const findings = numberedFindings(report);
+  assert.deepEqual(
+    findings.map((finding) => [finding.number, finding.text.split("\n")[0]]),
+    [
+      [1, "`src/Ops.kt:260` — docker failure"],
+      [2, "`src/Ops.kt:270` — empty result"],
+    ],
+  );
+});
+
+test("a numbered list under a section that is not the findings section is not counted", () => {
+  const report = [
+    "Review: no defects found.",
+    "",
+    "## Findings",
+    "",
+    "None.",
+    "",
+    "## Reference accounting",
+    "",
+    "1. `src/Ops.kt:12` is called only by the controller.",
+    "2. `src/Ops.kt:30` has no caller.",
+    "",
+    "## Not verified",
+    "",
+    "- Nothing else came up.",
+  ].join("\n");
+  assert.deepEqual(numberedFindings(report), []);
+});
+
+test("findings spread over several findings sections are all counted", () => {
+  const report = [
+    "Review: two defects found.",
+    "",
+    "## Batch: src/a",
+    "",
+    "### Findings",
+    "",
+    "1. `src/a.ts:1` returns null to its caller.",
+    "",
+    "### Notes (not findings)",
+    "",
+    "1. `src/a.ts:2` is correct.",
+    "",
+    "## Batch: src/b",
+    "",
+    "### Findings",
+    "",
+    "2. `src/b.ts:1` drops the retry.",
+    "",
+    "## Not verified",
+    "",
+    "- Nothing else came up.",
+  ].join("\n");
+  assert.deepEqual(
+    numberedFindings(report).map((finding) => finding.number),
+    [1, 2],
+  );
+});

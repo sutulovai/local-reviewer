@@ -31,7 +31,9 @@ export interface NumberedFinding {
 
 const CITATION = /(?=[A-Za-z0-9_./-]*[A-Za-z_./-])[A-Za-z0-9_./-]+:\d+/g;
 
-const NUMBERED_ITEM = /^\s*(\d+)[.)]\s+/;
+const NUMBERED_ITEM = /^\s*(?:\*\*)?(\d+)[.)]\s+/;
+
+const FINDINGS_HEADING = /findings/i;
 
 const HEADING = /^#{1,6}\s+/;
 
@@ -50,6 +52,7 @@ function headingLabel(line: string): string | null {
   const trimmed = line.trim();
   if (trimmed === "") return null;
   if (HEADING.test(trimmed)) return headingText(trimmed);
+  if (NUMBERED_ITEM.test(trimmed)) return null;
   const bold = BOLD_LINE.exec(trimmed);
   if (bold !== null) return (bold[1] ?? "").replace(/:$/, "").trim();
   if (trimmed.endsWith(":") && !NUMBERED_ITEM.test(trimmed)) return trimmed.slice(0, -1).trim();
@@ -86,20 +89,38 @@ function hasCitation(line: string): boolean {
   return line.match(CITATION) !== null;
 }
 
+function findingsSectionLines(lines: readonly string[]): ReadonlySet<number> | null {
+  const section = new Set<number>();
+  let inside = false;
+  let seen = false;
+  for (let index = 0; index < lines.length; index += 1) {
+    const label = headingLabel(lines[index] ?? "");
+    if (label !== null) {
+      inside =
+        FINDINGS_HEADING.test(label) && !EXCLUDED_SECTION_HEADING.test(label) && !NOT_VERIFIED_HEADING.test(label);
+      seen ||= inside;
+    }
+    if (inside) section.add(index);
+  }
+  return seen ? section : null;
+}
+
 function parseFindings(lines: readonly string[]): {
   readonly findings: readonly NumberedFinding[];
   readonly consumed: ReadonlySet<number>;
 } {
   const hidden = excludedSectionLines(lines);
+  const inFindings = findingsSectionLines(lines);
   const findings: NumberedFinding[] = [];
   const consumed = new Set<number>();
   for (let index = 0; index < lines.length; index += 1) {
-    if (hidden.has(index)) continue;
+    if (hidden.has(index) || (inFindings !== null && !inFindings.has(index))) continue;
     const line = lines[index] ?? "";
     const item = NUMBERED_ITEM.exec(line);
     const number = item?.[1];
     if (item === null || number === undefined) continue;
-    const text: string[] = [line.slice(item[0].length)];
+    const body = line.slice(item[0].length);
+    const text: string[] = [item[0].includes("**") ? body.replace(/\*\*/, "") : body];
     consumed.add(index);
     let cursor = index + 1;
     while (cursor < lines.length) {
