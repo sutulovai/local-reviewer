@@ -21,6 +21,10 @@ The plugin SHALL account for staged, unstaged, and non-ignored untracked changes
 - **AND** each batch is reviewed in its own read-only child session, at most three running at once
 - **AND** the result carries one numbering sequence across all batches with duplicates removed.
 
+#### Scenario: A gateway accepts one request at a time
+- **WHEN** the batch concurrency limit is set to 1
+- **THEN** the batches are reviewed one after another instead of concurrently.
+
 #### Scenario: A caller and the definition it calls changed in different batches
 - **WHEN** a file in one batch references a changed definition whose file is in another batch
 - **THEN** the first batch's review is given that definition's patch as context.

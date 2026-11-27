@@ -14,9 +14,9 @@ import {
 } from "./flow-review.js";
 import { GUARD_MESSAGE, reviewToolViolation } from "./review-guard.js";
 import { abortedReviewResult, delay, emptyReviewResult, errorMessage, REVIEW_TIMEOUT_MS } from "./review-limits.js";
-import { MAX_CONCURRENT_BATCHES, mergeBatchResults, planBatches } from "./review-batches.js";
+import { batchConcurrency, mergeBatchResults, planBatches } from "./review-batches.js";
 import type { ReviewBatch } from "./review-batches.js";
-import { composeShapedReport, shapeIssues, shapeRepairPrompt } from "./report-shape.js";
+import { composeShapedReport } from "./report-shape.js";
 import { composeDiffResult, coverageLine, coverageCounts } from "./review-coverage.js";
 import { batchCharLimit, batchReviewPrompt, reviewPrompt } from "./review-prompt.js";
 import { selectChanges } from "./review-selection.js";
@@ -76,19 +76,6 @@ async function repairReply(
   return repairText === "" ? null : repairText;
 }
 
-async function shapeRepairTurn(
-  ctx: Plugin.Context,
-  sessionID: string,
-  startedAt: number,
-  report: string,
-): Promise<string> {
-  const issues = shapeIssues(report);
-  if (issues.length === 0) return report;
-  const repaired = await repairReply(ctx, sessionID, startedAt, shapeRepairPrompt(issues));
-  if (repaired === null) return report;
-  return shapeIssues(repaired).length < issues.length ? repaired : report;
-}
-
 async function runBatchReview(
   ctx: Plugin.Context,
   guarded: Set<string>,
@@ -106,7 +93,6 @@ async function runBatchReview(
     });
     child = created;
     guarded.add(created.id);
-    const startedAt = Date.now();
     const answer = async (text: string): Promise<string> => {
       await ctx.session.prompt({ sessionID: created.id, text });
       await ctx.session.wait({ sessionID: created.id });
@@ -123,8 +109,7 @@ async function runBatchReview(
       return null;
     }
     const text = await review;
-    if (text === "") return null;
-    return await shapeRepairTurn(ctx, created.id, startedAt, text);
+    return text === "" ? null : text;
   } catch {
     return null;
   } finally {
@@ -135,17 +120,18 @@ async function runBatchReview(
   }
 }
 
-async function runBatchPool(
+export async function runBatchPool(
   ctx: Plugin.Context,
   guarded: Set<string>,
   parentID: string,
   callerModel: ChildSessionModel | undefined,
   batches: readonly ReviewBatch[],
   prompts: readonly string[],
+  env: Partial<Record<string, string>> = process.env,
 ): Promise<readonly (string | null)[]> {
   const outcomes: (string | null)[] = batches.map(() => null);
   let next = 0;
-  const workers = Array.from({ length: Math.min(MAX_CONCURRENT_BATCHES, batches.length) }, async () => {
+  const workers = Array.from({ length: Math.min(batchConcurrency(env), batches.length) }, async () => {
     while (next < batches.length) {
       const index = next;
       next += 1;
@@ -171,7 +157,6 @@ async function finishFlowReport(
       body = composeFlowReport(report, repairText);
     }
   }
-  body = await shapeRepairTurn(ctx, sessionID, startedAt, body);
   const verdict = flowVerdict(verdictSource);
   const line = traceLine(verdict);
   const shaped = composeShapedReport(body);
@@ -314,9 +299,8 @@ export default Plugin.define({
             if (flow !== undefined) {
               return { content: `${await finishFlowReport(ctx, created.id, startedAt, text)}\n\n${reviewed}` };
             }
-            const childReport = await shapeRepairTurn(ctx, created.id, startedAt, text);
             return {
-              content: composeDiffResult(childReport, commentLines, tracedDefinitions, inputs, reviewed),
+              content: composeDiffResult(text, commentLines, tracedDefinitions, inputs, reviewed),
             };
           } catch (error) {
             return abortedReviewResult(`Review failed: ${errorMessage(error)}`, inputs, coverage);

@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 const {
-  shapeRepairPrompt,
   shapeIssues,
   summaryLine,
   numberedFindings,
@@ -256,45 +255,6 @@ test("summaryLine states findings, shape issues, and the not-verified list", () 
     summaryLine(twoIssues, 4),
     'Review: 4 findings, 2 shape issues, the report has no "Not verified" section',
   );
-});
-
-test("shapeRepairPrompt names each issue with its finding number and the fix", () => {
-  const prompt = shapeRepairPrompt([
-    { code: "overlong_finding", detail: "finding 6 is 4 sentences and 309 characters" },
-    { code: "finding_without_location", detail: "finding 3 has no path:line citation" },
-  ]);
-  assert.match(
-    prompt,
-    /Finding 6 is 4 sentences and 309 characters; rewrite it in at most 2 sentences and under 600 characters, keeping its path:line and the consequence/,
-  );
-  assert.match(prompt, /Finding 3 has no path:line citation; add the location/);
-  assert.match(prompt, /Do not redo the review/);
-  assert.match(prompt, /keeping every finding and every piece of evidence/);
-  assert.match(prompt, /Add nothing you have not already established, and drop nothing\./);
-});
-
-test("shapeRepairPrompt instructs every issue code", () => {
-  const issues = [
-    { code: "no_numbered_findings", detail: "the report states findings without numbering them" },
-    { code: "numbering_restarts", detail: "finding 2 is numbered 1, expected a single sequence from 1" },
-    { code: "no_not_verified_section", detail: "no heading mentions what was not verified" },
-    { code: "finding_without_location", detail: "finding 4 has no path:line citation" },
-    {
-      code: "finding_too_terse",
-      detail:
-        "finding 5 is 21 characters, under the 40-character minimum for a finding that states its consequence",
-    },
-    { code: "overlong_finding", detail: "finding 6 is 4 sentences and 309 characters" },
-  ];
-  const prompt = shapeRepairPrompt(issues);
-  for (const issue of issues) {
-    const named = `${issue.detail.charAt(0).toUpperCase()}${issue.detail.slice(1)}`;
-    assert.ok(prompt.includes(named), `the prompt misses the instruction for ${issue.code}: ${named}`);
-  }
-});
-
-test("shapeRepairPrompt with no issues returns an empty string", () => {
-  assert.equal(shapeRepairPrompt([]), "");
 });
 
 test("a numbered finding under the character minimum with only a citation reports finding_too_terse", () => {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { planBatches, mergeBatchResults, MIN_MERGE_CHARS, MAX_CONCURRENT_BATCHES } = await import(
+const { planBatches, mergeBatchResults, batchConcurrency, MIN_MERGE_CHARS, MAX_CONCURRENT_BATCHES } = await import(
   "../dist/review-batches.js"
 );
 const { batchCharLimit, MAX_TOTAL_PATCH_CHARS } = await import("../dist/review-prompt.js");
@@ -236,6 +236,16 @@ test("a batch report without a not-verified section still renders one", () => {
   ]);
   assert.ok(merged.includes("Not verified:"));
   assert.ok(merged.includes("The reviewer stated nothing for this batch."));
+});
+
+test("batchConcurrency falls back to three when missing or invalid", () => {
+  assert.equal(batchConcurrency({}), MAX_CONCURRENT_BATCHES);
+  assert.equal(batchConcurrency({ LOCAL_REVIEWER_BATCH_CONCURRENCY: "not-a-number" }), 3);
+  assert.equal(batchConcurrency({ LOCAL_REVIEWER_BATCH_CONCURRENCY: "0" }), 3);
+  assert.equal(batchConcurrency({ LOCAL_REVIEWER_BATCH_CONCURRENCY: "-1" }), 3);
+  assert.equal(batchConcurrency({ LOCAL_REVIEWER_BATCH_CONCURRENCY: "4" }), 3);
+  assert.equal(batchConcurrency({ LOCAL_REVIEWER_BATCH_CONCURRENCY: "2" }), 2);
+  assert.equal(batchConcurrency({ LOCAL_REVIEWER_BATCH_CONCURRENCY: "1" }), 1);
 });
 
 test("batchCharLimit falls back to the prompt budget", () => {

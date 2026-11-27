@@ -9,6 +9,15 @@ import type { ReviewInput } from "./review-selection.js";
 
 export const MAX_CONCURRENT_BATCHES = 3;
 
+export function batchConcurrency(env: Partial<Record<string, string>> = process.env): number {
+  const raw = env.LOCAL_REVIEWER_BATCH_CONCURRENCY;
+  if (raw === undefined) return MAX_CONCURRENT_BATCHES;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isInteger(parsed) && parsed >= 1 && parsed <= MAX_CONCURRENT_BATCHES
+    ? parsed
+    : MAX_CONCURRENT_BATCHES;
+}
+
 export const MIN_MERGE_CHARS = 20_000;
 
 export interface ContextPatch {

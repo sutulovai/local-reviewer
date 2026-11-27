@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+const { runBatchPool } = await import("../dist/index.js");
+
+function fakeCtx(text) {
+  let live = 0;
+  let peak = 0;
+  let next = 0;
+  const tracked = [];
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  return {
+    ctx: {
+      session: {
+        create: async () => {
+          next += 1;
+          const id = `child-${next}`;
+          live += 1;
+          peak = Math.max(peak, live);
+          tracked.push(id);
+          return { id };
+        },
+        prompt: async () => {
+          await wait(20);
+        },
+        wait: async () => {},
+        context: async () => [{ type: "assistant", content: [{ type: "text", text }] }],
+        interrupt: async () => {},
+        remove: async () => {
+          live -= 1;
+        },
+      },
+    },
+    peak: () => peak,
+    tracked: () => tracked,
+  };
+}
+
+const batch = (name) => ({ name, inputs: [], context: [], omitted: new Set() });
+
+test("runBatchPool runs batches one after another at concurrency 1", async () => {
+  const batches = [batch("a"), batch("b"), batch("c")];
+  const fake = fakeCtx(`report`);
+  const outcomes = await runBatchPool(fake.ctx, new Set(), "parent", undefined, batches, ["p-a", "p-b", "p-c"], {
+    LOCAL_REVIEWER_BATCH_CONCURRENCY: "1",
+  });
+  assert.deepEqual(outcomes, ["report", "report", "report"]);
+  assert.equal(fake.peak(), 1);
+  assert.equal(fake.tracked().length, 3);
+});
+
+test("runBatchPool keeps at most three sessions in flight by default and returns outcomes in batch order", async () => {
+  const batches = [batch("a"), batch("b"), batch("c"), batch("d"), batch("e")];
+  const fake = fakeCtx(`report`);
+  const outcomes = await runBatchPool(fake.ctx, new Set(), "parent", undefined, batches, batches.map(() => "p"));
+  assert.deepEqual(outcomes, batches.map(() => "report"));
+  assert.equal(fake.peak() <= 3, true);
+});

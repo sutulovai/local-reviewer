@@ -47,7 +47,7 @@ One reviewer session cannot read 737 files; the trial above reviewed one. Splitt
 - **When there are no entry points or links.** Components are merged or split by package: the nearest common directory, then its subdirectories, until each batch fits the budget. A single path larger than the budget is a batch of its own with the patch omitted, as today.
 - **Listed-only paths.** Lock files, generated files and binaries are not batched; they appear in the coverage line with a reason. The reviewer of any batch may still read them.
 - **Cross-batch references.** When a file in one batch references a changed definition in another, the patch of that definition is added to the first batch as context, capped. This carries the caller-to-callee relation without a second pass over all batches.
-- **Run.** Each batch gets its own read-only child session on the calling session's model, with the same guards, timeout and shape checks. At most three run at once; the limit is a counter in memory, so no storage is needed.
+- **Run.** Each batch gets its own read-only child session on the calling session's model, with the same guards, timeout and shape checks. At most three run at once by default; `LOCAL_REVIEWER_BATCH_CONCURRENCY` lowers the limit (missing or invalid values fall back to three), so a gateway that rejects concurrent requests can be served with 1, one batch after another. The limit is a counter in memory, so no storage is needed.
 - **Merge.** By code: one numbering sequence across batches, duplicates removed when two batches cite the same path and line, per-batch notes and not-verified lists kept under their batch heading. The coverage line states the batch count.
 
 Known costs. The shell guard blocks every shell command in the project while any review runs, so parallel batches shorten that window but do not remove it. A defect that lives only in the relation between two batches is seen through carried context, not by a reviewer holding both patches; the batching trial compares the batched result with the single-reviewer result on the same diff to measure this.
@@ -61,6 +61,10 @@ A one-shot review keeps progress in memory. Resumable runs will use an existing 
 `src/index.ts` reads the calling session (`ctx.session.get`) and passes its `model` reference to `ctx.session.create`. Reason: without it the child ran on the host default model; in the paired evaluation that default hit a quota limit and the review died, every earlier live observation of duration and output was made on an unknown model, and cost could not be controlled by the user's model choice.
 
 Evidence: the installed SDK types (`@opencode/client` promise API) expose the caller's effective model as `SessionInfo.model?: ModelRef` with `ModelRef = { id: string; providerID: ProviderID; variant?: string }`, and accept it verbatim as `SessionCreateInput.model?: { id: string; providerID: string; variant?: string } | null`. When the caller has no model, the reference is `undefined`, the child is created without one, and the returned line states that the host default model was used and is not recorded. Live diff and flow runs on 2026-11-27 with the caller on `zai-coding-plan/glm-5.3-flash` returned `Reviewed by zai-coding-plan/glm-5.3-flash in a read-only session.`
+
+### Remaining shape issues are listed, not repaired
+
+The diff review used to spend one follow-up turn asking the reviewer to restate its report in the required shape. Evidence against it: across 31 real-repository runs on the small model, 45 shape issues remained after the repair fired, and in the two earlier observed firings it fixed none — 0 of 47. The turn cost one model round trip per review while never helping, so it is removed: `shapeIssues` still runs, and every issue that remains is listed under the remaining-issues block exactly as before. The flow handoff repair stays, because it serves the trace verdict, a different mechanism.
 
 ### Quality is judged on paired revisions
 

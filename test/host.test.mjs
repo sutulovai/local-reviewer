@@ -103,7 +103,7 @@ async function fixture() {
   return { root, checkout };
 }
 
-// EXTERNAL: the plugin's own review budget is 600000 ms and a shape repair turn pushed an observed diff run to 268000 ms, so the live diff test allows 480000 ms.
+// EXTERNAL: the plugin's own review budget is 600000 ms, so the live diff test allows 480000 ms.
 const DIFF_TEST_TIMEOUT_MS = 480_000;
 const options = { timeout: DIFF_TEST_TIMEOUT_MS, skip: model === undefined ? "LOCAL_REVIEWER_LIVE_MODEL is not set" : false };
 const batchedOptions = {
