@@ -31,9 +31,30 @@ Added comment lines are derived from the patch by code, listed to the reviewer a
 
 A path with staged and unstaged edits becomes one entry diffed against `HEAD` with status `both`. A detected rename becomes two entries, the old path as deleted and the new path as added. Binary, oversized and unreadable inputs are listed as excluded with a reason instead of aborting the review.
 
+### The result states its own coverage
+
+The summary line counts findings only, so a review of one file in a 737-file diff reads as complete. On 2026-11-27 a trial applied 15 commits as uncommitted changes; the reviewer's report title named one 45-line script, the result still said `Review: 1 finding`, and 46 of 51 thousand characters of the result were appended mechanical lists. The list of inputs whose patch did not fit the prompt reaches the reviewer only (`src/review-prompt.ts`), never the caller.
+
+The plugin therefore computes a coverage line from its own inputs and prepends it to every diff result: changed paths in total, how many were offered to the reviewer with their patch, how many were listed without a patch and why (size limit, binary, too large, unreadable), and how many batches ran. Appended mechanical lists move below the reviewer's report under their own headings so the report is read first.
+
+### Large diffs are split into batches
+
+One reviewer session cannot read 737 files; the trial above reviewed one. Splitting is done by code, not asked of the model, and is deterministic so two runs of the same diff produce the same batches.
+
+- **When to split.** One session while every patch fits the prompt budget. Otherwise the inputs are split into batches, each within the budget, at least two.
+- **What stays together.** Two changed paths that reference a changed definition of the other join the same batch: a caller and the function it calls must be judged together. The links come from the reference search already used for tracing. The groups are the connected components of those links.
+- **Entry points.** A component is named by its entry points: changed definitions that unchanged code calls (controllers, handlers, jobs, public functions, scripts). A component with no such definition is named by its package. Entry points decide naming and order (batches with entry points first), not the split: splitting by entry point alone cuts a caller from its callee when both changed.
+- **When there are no entry points or links.** Components are merged or split by package: the nearest common directory, then its subdirectories, until each batch fits the budget. A single path larger than the budget is a batch of its own with the patch omitted, as today.
+- **Listed-only paths.** Lock files, generated files and binaries are not batched; they appear in the coverage line with a reason. The reviewer of any batch may still read them.
+- **Cross-batch references.** When a file in one batch references a changed definition in another, the patch of that definition is added to the first batch as context, capped. This carries the caller-to-callee relation without a second pass over all batches.
+- **Run.** Each batch gets its own read-only child session on the calling session's model, with the same guards, timeout and shape checks. At most three run at once; the limit is a counter in memory, so no storage is needed.
+- **Merge.** By code: one numbering sequence across batches, duplicates removed when two batches cite the same path and line, per-batch notes and not-verified lists kept under their batch heading. The coverage line states the batch count.
+
+Known costs. The shell guard blocks every shell command in the project while any review runs, so parallel batches shorten that window but do not remove it. A defect that lives only in the relation between two batches is seen through carried context, not by a reviewer holding both patches; the batching trial compares the batched result with the single-reviewer result on the same diff to measure this.
+
 ### Persistence is deferred
 
-A one-shot review keeps progress in memory. Resumable and parallel runs will use an existing local Redis endpoint, optional, never installed or started by the plugin; a lease expires on worker death while completed findings are kept, a late worker's write is rejected, and resume is allowed only when the reviewed source is unchanged, including unchanged files that supplied evidence. No storage exists in this change.
+A one-shot review keeps progress in memory. Resumable runs will use an existing local Redis endpoint, optional, never installed or started by the plugin; parallel batches need only an in-memory counter. A lease expires on worker death while completed findings are kept, a late worker's write is rejected, and resume is allowed only when the reviewed source is unchanged, including unchanged files that supplied evidence. No storage exists in this change.
 
 ### The review child session inherits the calling session's model
 

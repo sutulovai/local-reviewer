@@ -14,6 +14,38 @@ The plugin SHALL account for staged, unstaged, and non-ignored untracked changes
 - **WHEN** a patch removes a fallback and an unchanged caller still passes the input that needed it
 - **THEN** the reviewer identifies the changed decision, cites the caller, and explains the before-and-after outcome.
 
+#### Scenario: The patches do not fit one review
+- **WHEN** the total size of the patches exceeds what one review can be given
+- **THEN** the change is split into batches, each within that size
+- **AND** two changed paths that reference each other's changed definitions are placed in the same batch
+- **AND** each batch is reviewed in its own read-only child session, at most three running at once
+- **AND** the result carries one numbering sequence across all batches with duplicates removed.
+
+#### Scenario: A caller and the definition it calls changed in different batches
+- **WHEN** a file in one batch references a changed definition whose file is in another batch
+- **THEN** the first batch's review is given that definition's patch as context.
+
+#### Scenario: Changed paths share no links
+- **WHEN** no changed path references another's changed definitions
+- **THEN** batches are formed by directory, nearest common directory first, until each batch fits the size limit.
+
+#### Scenario: A batch fails
+- **WHEN** one batch times out or ends without a report
+- **THEN** the result names that batch and its paths as not reviewed, and the findings of the other batches are still returned.
+
+### Requirement: The result states its coverage
+
+The plugin SHALL compute, from the selected inputs and not from the reviewer's text, a coverage line at the top of every diff result. It SHALL state the number of changed paths, how many were offered with their patch, how many were listed without a patch and for which reason, and the number of batches. Lists the plugin appends SHALL follow the reviewer's report under their own headings.
+
+#### Scenario: One file reviewed in a large diff
+- **WHEN** the diff changes 737 paths and the reviewer's report concerns one of them
+- **THEN** the first line of the result states that 737 paths changed and how many were offered with their patch
+- **AND** the finding count does not appear before that line.
+
+#### Scenario: Everything fits one review
+- **WHEN** every patch is offered to one review
+- **THEN** the coverage line states that all changed paths were offered and one batch ran.
+
 #### Scenario: An input was not reviewed
 - **WHEN** a changed file is excluded or cannot be inspected
 - **THEN** the report identifies the file and reason separately from reviewed files.
