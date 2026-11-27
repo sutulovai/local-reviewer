@@ -1,3 +1,4 @@
+import type { TracedDefinition } from "./changed-definitions.js";
 import type { AddedComment } from "./comment-lines.js";
 import type { ReviewInput } from "./review-selection.js";
 
@@ -17,7 +18,11 @@ export function patchesOverBudget(inputs: readonly ReviewInput[], limit: number)
   return omitted;
 }
 
-export function reviewPrompt(inputs: readonly ReviewInput[], commentLines: readonly AddedComment[]): string {
+export function reviewPrompt(
+  inputs: readonly ReviewInput[],
+  commentLines: readonly AddedComment[],
+  definitions: readonly TracedDefinition[],
+): string {
   const omitted = patchesOverBudget(inputs, MAX_TOTAL_PATCH_CHARS);
   const reviewed = inputs.filter((input): input is ReviewInput & { excluded: null } => input.excluded === null);
   const excluded = inputs.filter((input): input is ReviewInput & { excluded: string } => input.excluded !== null);
@@ -43,6 +48,22 @@ export function reviewPrompt(inputs: readonly ReviewInput[], commentLines: reado
       lines.push(`- ${comment.path}:${comment.line}`);
     }
     lines.push("Judge each one in the report: does it say why it exists?");
+  }
+  if (definitions.length > 0) {
+    lines.push("", "Changed definitions and their references (facts from the diffs and git grep):");
+    for (const entry of definitions) {
+      if (entry.references.length === 0) {
+        lines.push(`- ${entry.definition.name} at ${entry.definition.path}:${entry.definition.line} (no references found elsewhere)`);
+        continue;
+      }
+      lines.push(`- ${entry.definition.name} at ${entry.definition.path}:${entry.definition.line}, referenced at:`);
+      for (const reference of entry.references) {
+        lines.push(`  - ${reference.path}:${reference.line}`);
+      }
+    }
+    lines.push(
+      "For each listed reference, state in the report whether this change alters what that caller receives; when it does not, name the guard or check that prevents the effect.",
+    );
   }
   if (excluded.length > 0) {
     lines.push("", "Excluded inputs (not reviewed):");

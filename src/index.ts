@@ -1,4 +1,5 @@
 import { Plugin } from "@opencode/plugin";
+import { changedDefinitionLocations, definitionReferences, untracedDefinitions } from "./changed-definitions.js";
 import { addedCommentLocations, unaddressedComments } from "./comment-lines.js";
 import { GUARD_MESSAGE, reviewToolViolation } from "./review-guard.js";
 import { abortedReviewResult, delay, errorMessage, REVIEW_TIMEOUT_MS } from "./review-limits.js";
@@ -56,6 +57,10 @@ export default Plugin.define({
             const commentLines = inputs.flatMap((input) =>
               input.patch === null ? [] : addedCommentLocations(input.path, input.patch),
             );
+            const changedDefinitions = inputs.flatMap((input) =>
+              input.patch === null ? [] : changedDefinitionLocations(input.path, input.patch),
+            );
+            const tracedDefinitions = await definitionReferences(ctx.location.directory, changedDefinitions);
             const created = await ctx.session.create({
               parentID: context.sessionID,
               title: "local-reviewer",
@@ -69,7 +74,7 @@ export default Plugin.define({
             child = created;
             guarded.add(created.id);
             const review = (async (): Promise<string> => {
-              await ctx.session.prompt({ sessionID: created.id, text: reviewPrompt(inputs, commentLines) });
+              await ctx.session.prompt({ sessionID: created.id, text: reviewPrompt(inputs, commentLines, tracedDefinitions) });
               await ctx.session.wait({ sessionID: created.id });
               return finalAssistantText(await ctx.session.context({ sessionID: created.id }));
             })();
@@ -86,12 +91,22 @@ export default Plugin.define({
             const report =
               text === "" ? "Review produced no report. Check that a model is configured for this location." : text;
             const unaddressed = unaddressedComments(report, commentLines);
-            const content =
-              unaddressed.length === 0
-                ? report
-                : `${report}\n\nAdded comments the reviewer did not address:\n${unaddressed
-                    .map((comment) => `- ${comment.path}:${comment.line}`)
-                    .join("\n")}`;
+            const untraced = untracedDefinitions(report, tracedDefinitions);
+            let content = report;
+            if (unaddressed.length > 0) {
+              content += `\n\nAdded comments the reviewer did not address:\n${unaddressed
+                .map((comment) => `- ${comment.path}:${comment.line}`)
+                .join("\n")}`;
+            }
+            if (untraced.length > 0) {
+              content += "\n\nChanged definitions the reviewer did not trace:";
+              for (const entry of untraced) {
+                content += `\n- ${entry.definition.name} at ${entry.definition.path}:${entry.definition.line}, reference not cited:`;
+                for (const reference of entry.references) {
+                  content += `\n  - ${reference.path}:${reference.line}`;
+                }
+              }
+            }
             return { content };
           } catch (error) {
             return abortedReviewResult(`Review failed: ${errorMessage(error)}`, inputs);

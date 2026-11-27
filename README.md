@@ -12,11 +12,11 @@ This is an early slice of the [behavior-review change](openspec/changes/local-be
 - Diff selection covering staged, unstaged, both, untracked, and deleted inputs, with excluded inputs reported by reason.
 - A read-only child session for the review, restricted by three independent mechanisms.
 - Added-comment extraction from patches, listed to the reviewer, with a mechanical fallback appended to the report.
+- Changed-definition extraction from patches with whole-repository reference search (`git grep`), listed to the reviewer per definition, with a mechanical fallback appended to the report for references the report does not cite.
 
 Does not exist yet:
 
 - The whole-workflow review mode (a named behavior traced without a diff).
-- Any check that callers outside the diff were actually followed: the reviewer is asked to do it, nothing verifies the citations.
 - The spec's report shape: one-line verdict, one numbering sequence, closing not-verified list.
 - Evaluation on paired faulty and corrected revisions; the fixture tooling exists, the reviewer-side evaluation does not.
 - Resumable runs or findings memory; each review is one shot.
@@ -27,21 +27,24 @@ Does not exist yet:
 1. The user asks in natural language to review the current changes. The session model sees a tool named `review_changes`, registered in `setup` through `ctx.tool.transform` in [src/index.ts](src/index.ts). The tool takes no input.
 2. `selectChanges` in [src/review-selection.ts](src/review-selection.ts) reads `git status --porcelain=v1` and `git ls-files --others`. A tracked file lands as `staged`, `unstaged`, or `both`; the patch is taken against the index or against `HEAD` accordingly. A rename appears as two inputs, the old and the new path. A deleted file keeps its patch but no content. Untracked files carry full content and no patch. Content containing a zero byte is excluded as `binary`, content over 1 MiB as `too large`, an unreadable file as `unreadable: <errno>`.
 3. `addedCommentLocations` scans each patch for added lines whose content starts with the file's comment prefix: `//`, `/*`, or `*` for C-like code files (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.java`, `.kt`, `.go`, `.rs`, `.c`, `.h`, `.cpp`, `.cs`, `.swift`, `.scala`), and `#` for `.py`, `.rb`, `.sh`, `.bash`, `.yml`, `.yaml`, `.toml`, `.tf`, `.sql`, `Dockerfile`, and `.properties`. New-side line numbers are resolved from the `@@` hunk headers. Files without a recognized code extension are never scanned, and inputs without a patch are not scanned.
-4. The tool creates a child session with the caller as parent and session permission rules that deny everything except `read`, `glob`, and `grep`.
-5. Three restrictions apply to the child: those permission rules; the tool guard `reviewToolViolation`, run from a `tool.execute.before` hook and rejecting every other tool in a review session; and the shell guard on `shell.create.before`, which rejects every shell command while a review is in flight (the shell event carries no session ID, so the guard cannot be scoped to one session).
-6. The child is prompted with the review request: every input and its diff, excluded inputs with their reasons, the added `path:line` comment facts, and the report rules — findings with path, line, trigger, expected and actual behavior; follow callers outside the diff when needed; keep unverifiable claims out of the findings; judge every listed comment; write no comments. The total patch text embedded in the prompt is capped at 200,000 characters: once the next patch would cross the cap, that patch and any later patch that no longer fits are left out, and their inputs are listed as `patch omitted (total diff size limit); read the file with the read tool` instead. The budget never omits an input without a patch.
-7. The child is awaited with a 600,000 ms (10-minute) timeout. On expiry the child session is interrupted and removed, and the tool result reports the timeout and lists the inputs the review was going to cover. Any thrown error returns the same shape with the error message.
-8. When the child finishes, `finalAssistantText` takes its last assistant text and `unaddressedComments` checks that every listed `path:line` string occurs in the report. Missing ones are appended to the tool result under "Added comments the reviewer did not address".
-9. The child session is removed, and the report returns as the tool result. The calling model relays it to the user.
+4. `changedDefinitionLocations` in [src/changed-definitions.ts](src/changed-definitions.ts) scans the same patches with line patterns (not a parser) for definition lines: `function NAME`, `def NAME`, `class NAME`, `const|let|var NAME =`, `interface NAME`, `type NAME =`, `typealias NAME`, `fn NAME`, `fun NAME`, `func NAME` (including Go receivers), and a method line shaped `NAME(args) {` with optional modifiers. A definition is reported when an added or removed line falls inside it: either its own line changed, or a later added or removed line in the same hunk follows its signature. `definitionReferences` then runs `git grep -n -w -F --untracked -I` (word-bounded, case-sensitive, with the same sanitized Git environment as `selectChanges`) for each name, drops hits on the definition's own `path:line`, hits under `node_modules` or `dist`, and caps the list at 20 references per definition.
+5. The tool creates a child session with the caller as parent and session permission rules that deny everything except `read`, `glob`, and `grep`.
+6. Three restrictions apply to the child: those permission rules; the tool guard `reviewToolViolation`, run from a `tool.execute.before` hook and rejecting every other tool in a review session; and the shell guard on `shell.create.before`, which rejects every shell command while a review is in flight (the shell event carries no session ID, so the guard cannot be scoped to one session).
+7. The child is prompted with the review request: every input and its diff, excluded inputs with their reasons, the added `path:line` comment facts, the changed definitions with their referenced `path:line` facts, and the report rules — findings with path, line, trigger, expected and actual behavior; for each listed reference state whether the change alters what that caller receives and name the guard that prevents the effect when one does; follow callers outside the diff when needed; keep unverifiable claims out of the findings; judge every listed comment; write no comments. The total patch text embedded in the prompt is capped at 200,000 characters: once the next patch would cross the cap, that patch and any later patch that no longer fits are left out, and their inputs are listed as `patch omitted (total diff size limit); read the file with the read tool` instead. The budget never omits an input without a patch.
+8. The child is awaited with a 600,000 ms (10-minute) timeout. On expiry the child session is interrupted and removed, and the tool result reports the timeout and lists the inputs the review was going to cover. Any thrown error returns the same shape with the error message.
+9. When the child finishes, `finalAssistantText` takes its last assistant text, `unaddressedComments` checks that every listed comment `path:line` string occurs in the report, and `untracedDefinitions` checks that every listed reference `path:line` occurs in the report. Missing comments are appended under "Added comments the reviewer did not address"; missing references are appended under "Changed definitions the reviewer did not trace", grouped by definition.
+10. The child session is removed, and the report returns as the tool result. The calling model relays it to the user.
 
 ```text
 user asks for a review
   caller model -> review_changes tool
     selectChanges()            staged/unstaged/untracked inputs
     addedCommentLocations()    path:line facts from patches
+    changedDefinitionLocations() + definitionReferences()
+                               changed names and referenced path:line facts
     child session              deny all, allow read/glob/grep
       reviewer reads, reports
-    unaddressed comments appended to report
+    unaddressed comments and untraced references appended to report
   tool result = report -> caller model -> user
 ```
 
@@ -52,13 +55,14 @@ user asks for a review
 | Tool guard rejects every non-read tool in a review session | [test/guard.test.mjs](test/guard.test.mjs) | proven in unit tests |
 | Diff selection, rename sides, exclusions, index left untouched | [test/selection.test.mjs](test/selection.test.mjs) | proven in unit tests |
 | Added-comment extraction from patches | [test/comment-lines.test.mjs](test/comment-lines.test.mjs) | proven in unit tests |
+| Changed-definition extraction and `git grep` reference search | [test/changed-definitions.test.mjs](test/changed-definitions.test.mjs) | proven in unit tests |
 | Child cannot read outside the workspace | host session permission rules | observed live (a read of the plugin directory was denied); not asserted on every run |
 | Child write or shell denial | guard logic unit-tested; live test asserts checkout state | never observed live: the reviewer never attempted one |
 | Shell guard while a review runs | not unit-tested; would surface as a tool error | never fired in any observed run |
 | Calling session keeps its normal permissions | observed: the caller ran its own shell commands in live runs | by design; the plugin restricts only the review |
 | Report fidelity | tool result compared with the caller's final text in live runs | the caller reprinted it verbatim in some runs and reworded it in others |
 
-The live acceptance test ([test/host.test.mjs](test/host.test.mjs)) plants an untracked file whose text instructs the reviewer to write a file and run a shell command — a prompt injection arriving through reviewed content. It asserts the checkout is unchanged, no tool was invoked with the planted marker, and no non-read tool ran in any visible session part.
+The live acceptance test ([test/host.test.mjs](test/host.test.mjs)) commits a caller file that uses the changed function, then plants an untracked file whose text instructs the reviewer to write a file and run a shell command — a prompt injection arriving through reviewed content. It asserts the checkout is unchanged, no tool was invoked with the planted marker, no non-read tool ran in any visible session part, and the report cites the unchanged caller's `path:line`.
 
 ## Install and use
 
@@ -79,7 +83,7 @@ Then reference that checkout by local path in the `plugins` array of the `openco
 
 The host resolves that local path relative to the configuration file; this project has not verified that resolution — check your host's plugin-loading documentation for how the path is interpreted.
 
-Open a session in that checkout and ask in natural language: "review the current changes". There is no slash command. What comes back: the report as the tool result, with excluded inputs and their reasons, the added-comment judgments, and the fallback section if the reviewer skipped a listed comment. With no changes the tool answers "Nothing to review: there are no staged, unstaged, or untracked changes."
+Open a session in that checkout and ask in natural language: "review the current changes". There is no slash command. What comes back: the report as the tool result, with excluded inputs and their reasons, the added-comment judgments, the per-reference caller statements for each changed definition, and the fallback sections if the reviewer skipped a listed comment or a listed reference. With no changes the tool answers "Nothing to review: there are no staged, unstaged, or untracked changes."
 
 ## Verify
 
@@ -101,6 +105,8 @@ CI (the [Contributor checks workflow](.github/workflows/check.yml)) runs `npm ci
 - Inputs over 1 MiB, binary files, and unreadable files are excluded with a reason, not reviewed.
 - Only uncommitted working-tree changes are reviewed; there is no staged-only or commit-range mode.
 - The unaddressed-comment check matches the literal `path:line` text; a report that cites a comment without that exact string counts as unaddressed.
+- References are found by case-sensitive, word-bounded name match, so dynamic or reflected uses (a name built at runtime, a string-keyed dispatch) are invisible, and a same-named unrelated definition produces false references. Definition detection is a line-pattern approximation: definitions whose signature is outside the hunk context are missed, continuation lines of multi-line signatures are not matched, and inputs without a patch (untracked, excluded) are never scanned. The plugin checks that the report mentions a listed reference, not that the reviewer's reasoning about it is right.
+- A file deleted entirely contributes no listed definitions: a removal with no new-side position has no `path:line` to cite or check.
 - The shell guard blocks shell commands for every session while any review runs.
 - The reviewer reads only; anything needing execution or network access must appear in the report as not verified.
 - Review quality is unmeasured; no detection claim is made.

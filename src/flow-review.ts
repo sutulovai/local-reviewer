@@ -1,0 +1,90 @@
+export const VERIFIED_HANDOFFS_HEADING = "Verified handoffs";
+
+export const UNRESOLVED_HANDOFFS_HEADING = "Unresolved handoffs";
+
+const CITATION = /(?=[A-Za-z0-9_./-]*[A-Za-z_./-])[A-Za-z0-9_./-]+:\d+/g;
+
+export function flowPrompt(request: string, candidates: readonly string[]): string {
+  const lines = [
+    "Trace one behavior in this repository and report whether its handoffs connect.",
+    "Use only the read, glob, and grep tools. You have no write, edit, or shell access.",
+    "",
+    `Behavior to trace, in your own words: ${request}`,
+    "",
+  ];
+  if (candidates.length > 0) {
+    lines.push("Candidate entry points supplied by the caller:");
+    for (const candidate of candidates) lines.push(`- ${candidate}`);
+    lines.push("Check each candidate yourself; a candidate that does not hold up is not evidence.");
+  } else {
+    lines.push("No candidate entry points were found; locate the trigger yourself with glob and grep before tracing.");
+  }
+  lines.push(
+    "",
+    "Follow the behavior from its trigger through calls, storage, or messages until a result a user or another system can observe.",
+    `For each material handoff, cite the path:line on both sides that connects them.`,
+    `List each handoff you verified under a "## ${VERIFIED_HANDOFFS_HEADING}" heading.`,
+    `If you cannot connect a handoff, report it under a "## ${UNRESOLVED_HANDOFFS_HEADING}" heading with what you looked for, and do not conclude the result works or is broken from it.`,
+    "End the report with what you did not verify and why.",
+    "",
+    "Report:",
+    "- Each finding with path, line, trigger (the condition that fires the defect), expected behavior, and actual behavior.",
+    "- Write no comments yourself.",
+  );
+  return lines.join("\n");
+}
+
+function headingOf(line: string): string | null {
+  const stripped = line.trim().replace(/^#+\s*/, "").replace(/:$/, "").trim();
+  if (stripped === VERIFIED_HANDOFFS_HEADING) return VERIFIED_HANDOFFS_HEADING;
+  if (stripped === UNRESOLVED_HANDOFFS_HEADING) return UNRESOLVED_HANDOFFS_HEADING;
+  return null;
+}
+
+function sectionUnder(report: string, heading: string): string | null {
+  const lines = report.split("\n");
+  let start = -1;
+  for (let index = 0; index < lines.length; index += 1) {
+    if (headingOf(lines[index] ?? "") === heading) {
+      start = index;
+      break;
+    }
+  }
+  if (start < 0) return null;
+  let end = lines.length;
+  for (let index = start + 1; index < lines.length; index += 1) {
+    const line = lines[index] ?? "";
+    if (headingOf(line) !== null || /^#{1,6}\s/.test(line.trim())) {
+      end = index;
+      break;
+    }
+  }
+  return lines.slice(start + 1, end).join("\n");
+}
+
+function citations(body: string): readonly string[] {
+  const found = new Set<string>();
+  for (const match of body.matchAll(CITATION)) {
+    const text = match[0];
+    if (text !== undefined) found.add(text);
+  }
+  return [...found];
+}
+
+export function unresolvedHandoffs(report: string): readonly string[] | null {
+  const unresolved = sectionUnder(report, UNRESOLVED_HANDOFFS_HEADING);
+  if (unresolved !== null) return citations(unresolved);
+  const verified = sectionUnder(report, VERIFIED_HANDOFFS_HEADING);
+  if (verified !== null && citations(verified).length > 0) return [];
+  return null;
+}
+
+export type FlowVerdict = "traced" | "partial" | "undeclared";
+
+export function flowVerdict(report: string): FlowVerdict {
+  const unresolved = sectionUnder(report, UNRESOLVED_HANDOFFS_HEADING);
+  if (unresolved !== null && citations(unresolved).length > 0) return "partial";
+  const verified = sectionUnder(report, VERIFIED_HANDOFFS_HEADING);
+  if (verified !== null && citations(verified).length > 0) return "traced";
+  return "undeclared";
+}

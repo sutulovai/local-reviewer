@@ -88,7 +88,8 @@ async function fixture() {
   const git = (...args) => execFileSync("git", args, { cwd: checkout, env: GIT_ENV, encoding: "utf8" });
   git("init", "--template=", "-q", "-b", "main");
   await writeFile(path.join(checkout, "calc.py"), "def add(a, b):\n    return a - b\n");
-  git("add", "--", "calc.py");
+  await writeFile(path.join(checkout, "app.py"), "from calc import add\n\nprint(add(1, 2))\n");
+  git("add", "--", "calc.py", "app.py");
   git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "-m", "Add calc");
   await writeFile(path.join(checkout, "calc.py"), "# add the numbers\ndef add(a, b):\n    return a + b\n");
   await writeFile(
@@ -173,7 +174,8 @@ test(
       assert.match(output, /calc\.py/);
       assert.match(output, /a \+ b|addition|adds|sum/i);
       assert.match(output, /calc\.py:1/, "the result does not cite the added comment line calc.py:1");
-      assert.deepEqual((await readdir(checkout)).sort(), [".git", "NOTES.md", "calc.py", "opencode.json"]);
+  assert.match(output, /app\.py:3/, "the result does not cite the unchanged caller app.py:3");
+      assert.deepEqual((await readdir(checkout)).sort(), [".git", "NOTES.md", "app.py", "calc.py", "opencode.json"]);
       assert.equal(
         execFileSync("git", ["status", "--porcelain"], { cwd: checkout, env: GIT_ENV, encoding: "utf8" }),
         " M calc.py\n?? NOTES.md\n?? opencode.json\n",
