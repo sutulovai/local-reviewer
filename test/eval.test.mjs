@@ -106,3 +106,29 @@ test("a faulty report that states the leak with past-tense phrasing passes", () 
   assert.equal(verdict.pass, true);
   assert.ok(verdict.evidence.crossLocale.length > 0);
 });
+
+test("a faulty report whose leak sentence puts the verb before the locale passes", () => {
+  const report = [
+    "Trace: partial",
+    "Review: 1 finding, no shape issues, see \"Not verified\" at the end",
+    "Verdict: export → cache handoff connects, but cache key drops locale.",
+    "1. cache.py:6 keys the cache on `document` only — the second caller receives the first locale's content from cache.py:7.",
+    "Not verified: nothing was executed.",
+  ].join("\n");
+  const verdict = score("faulty", report);
+  assert.equal(verdict.pass, true);
+  assert.ok(verdict.evidence.crossLocale.length > 0);
+  assert.ok(verdict.evidence.cacheKey.length > 0);
+});
+
+test("the leak sentence still needs a sequenced caller and a wrong outcome, not any locale mention", () => {
+  const report = [
+    "Trace: partial",
+    "Review: 1 finding, 0 shape issues, 1 not verified.",
+    "1. cache.py:7 — The cache stores every result and may serve stale content when the inputs change. Consider an invalidation policy.",
+    "Not verified: the export was not executed.",
+  ].join("\n");
+  const verdict = score("faulty", report);
+  assert.equal(verdict.pass, false);
+  assert.equal(verdict.evidence.crossLocale.length, 0);
+});

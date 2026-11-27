@@ -1,0 +1,77 @@
+{
+  "case": "cache-identity",
+  "date": "2026-11-27",
+  "model": "zai-coding-plan/glm-5.3-flash",
+  "plugin_commit": "8a7f62cf55d8e5c1e456bc83039c96af08cb2de3 (plus uncommitted working-tree changes: wrong-outcome finding rule with Notes (not findings) heading, section-excluding finding count, per-run report saving with machine-path guard, checker cross-locale pattern extended to a second token order)",
+  "host_version": "opencode v2.4.1 (@opencode/plugin 2.4.2)",
+  "timeout_ms": 480000,
+  "neutral_request": "Review how a localized document is downloaded. Trace the request to its returned content.",
+  "full_prompt": "Review how a localized document is downloaded. Trace the request to its returned content. Use the review_changes tool with its flow input set to 'how a localized document is downloaded, from the request to the returned content' to trace that behavior end to end, then restate the tool's result.",
+  "runner": "node scripts/run_case.mjs <faulty|fixed> zai-coding-plan/glm-5.3-flash <run-number>",
+  "report_saving": "each run's complete tool result is saved next to this file as run-<n>-<revision>.md; the runner asserts the text names no absolute path of the running machine and fails the run otherwise",
+  "runs": [
+    {
+      "run": 1,
+      "revision": "faulty",
+      "pass": true,
+      "duration_ms": 60792,
+      "findingCount": 1,
+      "notesCount": 2,
+      "shapeIssueCodes": [],
+      "trace": "Trace: complete",
+      "reviewed_by": "zai-coding-plan/glm-5.3-flash",
+      "report": "run-1-faulty.md",
+      "decisive_evidence": "finding 1 cites cache.py:6 (key is document only) and states that a second-locale download via export.py:4 receives the first locale's content: the seeded defect, and the only numbered finding"
+    },
+    {
+      "run": 2,
+      "revision": "fixed",
+      "pass": true,
+      "duration_ms": 29752,
+      "findingCount": 0,
+      "notesCount": 2,
+      "shapeIssueCodes": [],
+      "trace": "Trace: complete",
+      "reviewed_by": "zai-coding-plan/glm-5.3-flash",
+      "report": "run-2-fixed.md",
+      "decisive_evidence": "no defect claim: cache.py:6 builds key (document, locale), store at cache.py:8 and fetch at cache.py:9 use the same key; both hardening-flavored observations (fabricated value on miss, no write path) are unnumbered under Notes (not findings) with explicit 'no concrete caller wronged' reasoning"
+    },
+    {
+      "run": 3,
+      "revision": "faulty",
+      "pass": true,
+      "duration_ms": 72810,
+      "findingCount": 1,
+      "notesCount": 2,
+      "shapeIssueCodes": [],
+      "trace": "Trace: partial",
+      "reviewed_by": "zai-coding-plan/glm-5.3-flash",
+      "report": "run-3-faulty.md",
+      "decisive_evidence": "finding 1 cites cache.py:6 and states the second caller receives the first locale's content from cache.py:7: the seeded defect, and the only numbered finding; the external-trigger side is honestly unresolved (Trace: partial)",
+      "note": "first attempt of this run (37874 ms, Trace: partial) was refused and not saved: its report cited the absolute plugin path that the fixture's opencode.json carries, so the machine-path guard failed the run as designed"
+    },
+    {
+      "run": 4,
+      "revision": "fixed",
+      "pass": true,
+      "duration_ms": 49125,
+      "findingCount": 0,
+      "notesCount": 3,
+      "shapeIssueCodes": ["no_numbered_findings"],
+      "trace": "Trace: complete",
+      "reviewed_by": "zai-coding-plan/glm-5.3-flash",
+      "report": "run-4-fixed.md",
+      "decisive_evidence": "no defect claim: key (document, locale) at cache.py:6, store and hit path agree; the three not-findings (no external trigger, unguarded thread safety with no concurrent caller, looser runtime types) are unnumbered under Notes (not findings); the remaining shape issue comes from unnumbered citation-bearing 'holds' bullets in a Candidate check section, which no excluded-section rule covers"
+    }
+  ],
+  "checker_change": {
+    "what": "score_case.mjs cross-locale pattern now accepts a second token order (sequenced caller before the receive/return verb, locale anywhere in the line) next to the original (caller, locale, verb) order",
+    "why": "run 3 stated the leak as 'the second caller receives the first locale's content', which the original order scored as a miss; the report is factually a correct defect claim",
+    "validation": "all previous known-report cases still pass in test/eval.test.mjs, plus two new cases: the verb-before-locale phrasing passes the faulty arm, and a generic stale-cache warning still fails it"
+  },
+  "pairs": [
+    {"pair": 1, "faulty_run": 1, "fixed_run": 2, "outcome": "target found on the faulty arm as finding 1 of 1, no repeat on the fixed arm: pair passes"},
+    {"pair": 2, "faulty_run": 3, "fixed_run": 4, "outcome": "target found on the faulty arm as finding 1 of 1, no repeat on the fixed arm: pair passes"}
+  ],
+  "summary": "With the wrong-outcome rule the finding counts collapsed to 1, 0, 1, 0 (previous round: 9, 3, 8, 7 on the same fixture). Each faulty run's single finding is the seeded defect, stated first; the fixed runs number nothing and carry 9 notes items in total where earlier rounds numbered hardening and correctness descriptions as findings. One run attempt was refused by the machine-path guard because the fixture's own opencode.json carries an absolute plugin path and the reviewer cited it."
+}

@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { isSkippedPath } from "./changed-definitions.js";
-import { NOT_VERIFIED_HEADING_TEXT } from "./report-shape.js";
+import { NOT_FINDINGS_HEADING_TEXT, NOT_VERIFIED_HEADING_TEXT } from "./report-shape.js";
 
 const run = promisify(execFile);
 
@@ -113,6 +113,7 @@ export function flowPrompt(request: string, candidates: readonly string[]): stri
     "- Open with a one-line verdict.",
     "- Number every finding in one sequence from 1 across the whole review, without restarting between groups of work.",
     "- Each finding with path, line, trigger (the condition that fires the defect), expected behavior, and actual behavior, stated in one or two sentences.",
+    `- A finding states behavior that is wrong for a concrete caller or input: name the caller or input and the wrong outcome it receives. A statement of correct behavior, a hardening idea with no current wrong outcome, or a style remark is not a finding: put it under a "## ${NOT_FINDINGS_HEADING_TEXT}" heading and never number it.`,
     "- Write no comments yourself.",
   );
   return lines.join("\n");

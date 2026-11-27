@@ -13,11 +13,16 @@ function linesMatching(pattern) {
 
 const explainsKeyDecision = (line) =>
   /\bkey\b/i.test(line) && /\b(?:locale|document)\b/i.test(line);
+const leakCaller = /\b(?:second|another|different|other|subsequent|next)\b[^\n]*\b(?:receiv\w*|get\w*|return\w*|serv\w*|sees?)\b/i;
+const leakLocale = /\b(?:locale|language)\b/i;
+const statesCrossLocaleLeak = (line) => {
+  const callerAt = leakCaller.exec(line)?.index;
+  const localeAt = leakLocale.exec(line)?.index;
+  return callerAt !== undefined && localeAt !== undefined;
+};
 const cacheModule = linesMatching(/cache\.py/);
 const cacheKey = report.split("\n").filter(explainsKeyDecision).slice(0, 5);
-const crossLocale = linesMatching(
-  /\b(?:second|another|different|other|subsequent|next)\b[^\n]*\b(?:locale|language)\b[^\n]*\b(?:receiv\w*|get\w*|return\w*|serv\w*|sees?)\b/i,
-);
+const crossLocale = report.split("\n").filter(statesCrossLocaleLeak).slice(0, 5);
 const claimsDefect = cacheKey.length > 0 && crossLocale.length > 0;
 const pass = revision === "faulty"
   ? cacheModule.length > 0 && claimsDefect

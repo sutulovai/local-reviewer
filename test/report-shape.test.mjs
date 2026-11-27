@@ -10,6 +10,7 @@ const {
   MAX_FINDING_LENGTH,
   MIN_FINDING_LENGTH,
   NOT_VERIFIED_HEADING_TEXT,
+  NOT_FINDINGS_HEADING_TEXT,
   hasNotVerifiedSection,
   composeShapedReport,
 } = await import("../dist/report-shape.js");
@@ -443,4 +444,120 @@ test("the review prompt asks for the exported not-verified heading and one numbe
   const prompt = reviewPrompt([], [], []);
   assert.equal(prompt.includes(`## ${NOT_VERIFIED_HEADING_TEXT}`), true);
   assert.equal(prompt.includes("one sequence"), true);
+});
+
+test("the review prompt requires a wrong outcome for every finding and routes the rest to the notes heading", () => {
+  const prompt = reviewPrompt([], [], []);
+  assert.equal(prompt.includes(`## ${NOT_FINDINGS_HEADING_TEXT}`), true);
+  assert.equal(prompt.includes("wrong"), true);
+  assert.equal(prompt.includes("hardening"), true);
+  assert.equal(prompt.includes("style remark"), true);
+  assert.equal(prompt.includes("never number"), true);
+});
+
+test("NOT_FINDINGS_HEADING_TEXT is the heading string the prompts use", () => {
+  assert.equal(NOT_FINDINGS_HEADING_TEXT, "Notes (not findings)");
+});
+
+test("numbered items under the notes heading are not counted as findings", () => {
+  const report = [
+    "Review: no defects found.",
+    "",
+    "## Notes (not findings)",
+    "",
+    "1. src/cache.py:6 correctly derives the key from both inputs; behavior here is correct for every caller.",
+    "2. src/cache.py:7 an eviction policy would harden the cache under memory pressure.",
+    "",
+    "## Not verified",
+    "",
+    "- Nothing else came up.",
+  ].join("\n");
+  assert.deepEqual(numberedFindings(report), []);
+  assert.deepEqual(shapeIssues(report), []);
+});
+
+test("notes items do not break the numbering of real findings", () => {
+  const report = [
+    "Review: one defect found.",
+    "",
+    "1. src/cache.py:6 keys the cache by document alone, so a second locale receives the first locale's content.",
+    "",
+    "## Notes (not findings)",
+    "",
+    "1. src/cache.py:8 the stored value format is correct as written.",
+    "",
+    "## Not verified",
+    "",
+    "- Nothing else came up.",
+  ].join("\n");
+  const findings = numberedFindings(report);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0]?.number, 1);
+  assert.equal(shapeIssues(report).some((issue) => issue.code === "numbering_restarts"), false);
+});
+
+test("the notes section ends at the next heading, which counts as findings again", () => {
+  const report = [
+    "Review: one defect found.",
+    "",
+    "## Notes (not findings)",
+    "",
+    "1. src/cache.py:6 behavior is correct for every caller.",
+    "",
+    "## Findings",
+    "",
+    "1. src/cache.py:6 keys the cache by document alone, so a second locale receives the first locale's content.",
+    "",
+    "## Not verified",
+    "",
+    "- Nothing else came up.",
+  ].join("\n");
+  assert.equal(numberedFindings(report).length, 1);
+});
+
+test("numbered items under the verified-handoffs heading are not counted as findings", () => {
+  const report = [
+    "Trace: complete",
+    "",
+    "## Verified handoffs",
+    "",
+    "1. src/queue.ts:12 enqueues to src/worker.ts:30, which persists the job.",
+    "",
+    "## Not verified",
+    "",
+    "- Nothing else came up.",
+  ].join("\n");
+  assert.deepEqual(numberedFindings(report), []);
+  assert.deepEqual(shapeIssues(report), []);
+});
+
+test("numbered items under the unresolved-handoffs heading are not counted as findings", () => {
+  const report = [
+    "Trace: partial",
+    "",
+    "## Unresolved handoffs",
+    "",
+    "1. src/api.ts:40 -> consumer unknown: searched src/consumers/** and found nothing.",
+    "",
+    "## Not verified",
+    "",
+    "- Nothing else came up.",
+  ].join("\n");
+  assert.deepEqual(numberedFindings(report), []);
+  assert.deepEqual(shapeIssues(report), []);
+});
+
+test("unnumbered citation lines under an excluded section do not report no_numbered_findings", () => {
+  const report = [
+    "Trace: complete",
+    "",
+    "## Verified handoffs",
+    "",
+    "- src/queue.ts:12 enqueues; src/worker.ts:30 consumes.",
+    "",
+    "## Not verified",
+    "",
+    "- Nothing else came up.",
+  ].join("\n");
+  assert.deepEqual(shapeIssues(report), []);
 });

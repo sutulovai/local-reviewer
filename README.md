@@ -102,9 +102,11 @@ Open a session in that checkout and ask in natural language: "review the current
 Run the paired localized-export case end to end with the host CLI:
 
 ```sh
-node scripts/run_case.mjs faulty zai-coding-plan/glm-5.3-flash > report.txt
+node scripts/run_case.mjs faulty zai-coding-plan/glm-5.3-flash 1 > report.txt
 node scripts/score_case.mjs faulty < report.txt
 ```
+
+The third argument is the run number; the runner saves the complete tool result of every run to `evals/cache-identity/results/<date>-<model>/run-<n>-<revision>.md` next to the round's `results.json` and refuses to save a report that names an absolute path of the running machine.
 
 The runner ([scripts/run_case.mjs](scripts/run_case.mjs)) prepares an isolated checkout with [scripts/prepare_case.py](scripts/prepare_case.py), loads this plugin by local path, and passes the model to the host CLI with `--model`; the review child inherits the calling session's model, so no configuration pin is needed. It sends the neutral request from the [case notes](evals/cache-identity/README.md), verifies the checkout is blinded, prints the reviewer model to stderr for the run record, and prints the tool result from its `Trace:`/`Review:` lines; the 480 s timeout kills the host process. The checker ([scripts/score_case.mjs](scripts/score_case.mjs)) prints a JSON verdict against the case notes; validate it with the four known reports in [test/eval.test.mjs](test/eval.test.mjs) before trusting a real verdict. Run both revisions twice, sequentially. Each run spends model calls; recorded outcomes live under [evals/cache-identity/results/](evals/cache-identity/results/).
 
@@ -133,7 +135,7 @@ CI (the [Contributor checks workflow](.github/workflows/check.yml)) runs `npm ci
 - The reviewer reads only; anything needing execution or network access must appear in the report as not verified.
 - Shape checks are textual: they cannot judge whether a finding is true, only whether the report states it in the required shape.
 - Security findings are exempt from the three-sentence and 600-character caps, so a rambling security finding passes the shape check; non-security findings over the caps are listed as `overlong_finding`.
-- Review quality is unmeasured; no detection claim is made.
+- Review quality is unmeasured; no detection claim is made. Whether findings on correct code are noise is being measured with paired runs whose full reports are kept per run: [evals/cache-identity/results/](evals/cache-identity/results/).
 
 ## Contributing
 

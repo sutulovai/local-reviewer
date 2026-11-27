@@ -22,6 +22,8 @@ const {
   composeFlowReport,
 } = await import("../dist/flow-review.js");
 
+const { NOT_FINDINGS_HEADING_TEXT } = await import("../dist/report-shape.js");
+
 const GIT_ENV = {
   PATH: process.env.PATH,
   HOME: process.env.HOME,
@@ -68,6 +70,15 @@ test("prompt asks for the not-verified heading, one numbering sequence, and shor
   assert.ok(prompt.includes("one sequence"));
   assert.ok(prompt.includes("one or two sentences"));
   assert.ok(prompt.includes("one-line verdict"));
+});
+
+test("prompt requires a wrong outcome for every finding and routes the rest to the notes heading", () => {
+  const prompt = flowPrompt("behavior", ["src/a.ts:10"]);
+  assert.ok(prompt.includes(`## ${NOT_FINDINGS_HEADING_TEXT}`));
+  assert.ok(prompt.includes("wrong"));
+  assert.ok(prompt.includes("hardening"));
+  assert.ok(prompt.includes("style remark"));
+  assert.ok(prompt.includes("never number"));
 });
 
 test("unresolvedHandoffs returns only the unresolved citations when both sections exist", () => {

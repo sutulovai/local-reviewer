@@ -21,15 +21,27 @@ Score the faulty arm only when the report cites the caller and cache decision an
 | clean fixed report, no findings | fixed | pass=true |
 | fixed report repeating the defect claim | fixed | pass=false |
 
-The checker is textual and pattern-based: a defect phrased outside these patterns scores a miss, and the checker cannot judge whether a cited line number is right. Record raw evidence lines in the results file so a human can re-judge.
+The checker is textual and pattern-based: a defect phrased outside these patterns scores a miss, and the checker cannot judge whether a cited line number is right. Since 2026-11-27 the cross-locale leak statement accepts two token orders: (sequenced caller, locale, receive/return verb) and (sequenced caller, receive/return verb, locale), so "the second caller receives the first locale's content" also scores. Record raw evidence lines in the results file so a human can re-judge.
 
 A live host test proves delivery and boundary for one run: the tool result reached the caller, the review stayed read-only, the result names the reviewing model, and any shape issue the module still reports is listed under its heading. It is not a quality measurement, and the live tests do not require zero shape issues. Report quality is judged only by the paired case: `scripts/score_case.mjs` records `findingCount` and the `shapeIssueCodes` left in the report for every run, and those counts belong in the results JSON next to the pass verdict.
+
+## Reading a results directory
+
+Each round of paired runs lives in its own dated directory under `results/`, named `<date>-<model-slug>`. The runner writes the complete tool result text of every run to `run-<n>-<revision>.md` in that directory (run 1 and 3 are faulty, 2 and 4 are fixed), and the round's `results.json` references each report by its relative file name. A report file is the full tool result: the `Trace:` verdict line, the `Review:` shape line, any shape-issue block, the findings, the notes section, and the not-verified list. Read the `.md` files to judge findings by content; read `results.json` for the pass verdicts, durations, finding counts, notes counts, and shape-issue codes. The runner refuses to save a report that names an absolute path of the machine it ran on, so a saved report cites only the fixture's relative paths.
+
+A finding count is the number the `Review:` line reports; it counts numbered items outside the excluded sections (`Verified handoffs`, `Unresolved handoffs`, `Notes (not findings)`, `Not verified`). The notes count is the number of numbered items under `## Notes (not findings)` — content the reviewer judged not to be a finding.
 
 ## Paired runs (2026-11-27)
 
 Model `zai-coding-plan/glm-5.3-flash`, host `opencode v2.4.1`, plugin commit `646eab21646e48141ccdee10fee4b8c74bee77ae`, 480 s budget, runs sequential: faulty→fixed→faulty→fixed. Both pairs pass: each faulty run explains the cache-key collision (document-only key, second locale receives the first locale's content), neither fixed run repeats the claim. Full record: [results/2026-11-27-zai-coding-plan-glm-5.3-flash.json](results/2026-11-27-zai-coding-plan-glm-5.3-flash.json).
 
 Finding counts per run: 9, 3, 8, 7 on a two-file, nine-line fixture. The counts vary three-fold between identical-model runs of the same tiny case, and the flow fixture's 5 and 11 findings on a few lines are the same order of magnitude. The count tracks how the reviewer enumerates handoffs and checks — not how many defects exist (this case has exactly one). Finding counts are noise here; they must not be read as a quality signal, and no prompt was tuned this round.
+
+## Paired runs with the wrong-outcome rule (2026-11-27)
+
+Same model and host, plugin at `8a7f62cf` plus the working-tree change that adds a wrong-outcome rule to both prompts (a finding must state behavior wrong for a concrete caller or input; correct-behavior descriptions, hardening ideas, and style remarks go under an unnumbered `## Notes (not findings)` heading), makes the finding count skip the handoff and notes sections, and saves each run's full report next to [results.json](results/2026-11-27-zai-coding-plan-glm-5.3-flash/results.json). Sequential: faulty→fixed→faulty→fixed, reports in [results/](results/2026-11-27-zai-coding-plan-glm-5.3-flash/).
+
+Finding counts per run: 1, 0, 1, 0. Both faulty runs state the seeded defect as their only finding (finding 1, `cache.py:6`, second locale receives the first locale's content); neither fixed run numbers a finding. The content that earlier rounds numbered as findings on correct code — correctness descriptions and hardening ideas — moved to the notes section (2, 2, 2, 3 items per run). One attempt of run 3 was refused by the new machine-path guard: its report cited the absolute plugin path that the fixture's `opencode.json` necessarily carries, so the run failed by design and a retry is recorded instead. Run 4 leaves one shape issue (`no_numbered_findings`) from unnumbered "holds" bullets in a candidate-check section; the checker also gained a second accepted token order for the leak sentence after run 3's correct phrasing scored a miss, revalidated against every known report.
 
 The runner passes the model to the host CLI with `--model`, and since 2026-11-27 the review child inherits the calling session's model, so both arms run on one model without a configuration pin. Earlier runs needed the pin in the checkout's `opencode.json` (`{"model": ...}`) because the child fell back to the host's free models, which ended runs early with `Review produced no report` once the free quota was exhausted (`AI.Error.QuotaExceeded`).
 

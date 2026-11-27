@@ -54,6 +54,11 @@ Each reported defect SHALL identify a triggering condition, expected and actual 
 - **WHEN** the entry point appears to accept invalid input but a reachable guard rejects it before any incorrect effect
 - **THEN** the reviewer does not report that the invalid input reaches persistence.
 
+#### Scenario: The code is correct and could be hardened
+- **WHEN** the reviewed change behaves correctly for every caller the reviewer traced, and the reviewer sees a hardening idea, a style remark, or a fact about the code
+- **THEN** that item appears under the notes heading and is not numbered as a finding
+- **AND** the finding count excludes every numbered item under the notes, handoff, and not-verified headings.
+
 ### Requirement: Evaluate detection on paired revisions
 Evaluation SHALL use the same neutral review request on a faulty revision and its corrected counterpart. The acceptance record SHALL report whether the defect was found before the fix, whether it was incorrectly repeated after the fix, and which paths remained unresolved.
 

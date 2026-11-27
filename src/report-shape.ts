@@ -6,6 +6,8 @@ export const MIN_FINDING_LENGTH = 40;
 
 export const NOT_VERIFIED_HEADING_TEXT = "Not verified";
 
+export const NOT_FINDINGS_HEADING_TEXT = "Notes (not findings)";
+
 export const NOT_VERIFIED_SECTION_FALLBACK =
   "The reviewer did not state what it could not verify; nothing in this report was confirmed by running code or tests.";
 
@@ -37,6 +39,9 @@ const BOLD_LINE = /^\*\*(.+)\*\*:?\s*$/;
 
 const NOT_VERIFIED_HEADING = /not verified/i;
 
+const EXCLUDED_SECTION_HEADING =
+  /not verified|notes \(not findings\)|verified handoffs|unresolved handoffs/i;
+
 function headingText(line: string): string {
   return line.trim().replace(/^#+\s*/, "").trim();
 }
@@ -56,7 +61,12 @@ function isNotVerifiedHeading(line: string): boolean {
   return label !== null && NOT_VERIFIED_HEADING.test(label);
 }
 
-function notVerifiedLines(lines: readonly string[]): ReadonlySet<number> {
+function isExcludedHeading(line: string): boolean {
+  const label = headingLabel(line);
+  return label !== null && EXCLUDED_SECTION_HEADING.test(label);
+}
+
+function excludedSectionLines(lines: readonly string[]): ReadonlySet<number> {
   const hidden = new Set<number>();
   let inside = false;
   for (let index = 0; index < lines.length; index += 1) {
@@ -65,8 +75,8 @@ function notVerifiedLines(lines: readonly string[]): ReadonlySet<number> {
     const label = headingLabel(trimmed);
     const opensSection =
       label !== null &&
-      (HEADING.test(trimmed) || BOLD_LINE.test(trimmed) || NOT_VERIFIED_HEADING.test(label));
-    if (opensSection) inside = NOT_VERIFIED_HEADING.test(label);
+      (HEADING.test(trimmed) || BOLD_LINE.test(trimmed) || isExcludedHeading(trimmed));
+    if (opensSection) inside = isExcludedHeading(trimmed);
     if (inside) hidden.add(index);
   }
   return hidden;
@@ -80,7 +90,7 @@ function parseFindings(lines: readonly string[]): {
   readonly findings: readonly NumberedFinding[];
   readonly consumed: ReadonlySet<number>;
 } {
-  const hidden = notVerifiedLines(lines);
+  const hidden = excludedSectionLines(lines);
   const findings: NumberedFinding[] = [];
   const consumed = new Set<number>();
   for (let index = 0; index < lines.length; index += 1) {
@@ -113,7 +123,7 @@ function sentenceCount(text: string): number {
 }
 
 function unnumberedFindingLines(lines: readonly string[], consumed: ReadonlySet<number>): number {
-  const hidden = notVerifiedLines(lines);
+  const hidden = excludedSectionLines(lines);
   let count = 0;
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index] ?? "";

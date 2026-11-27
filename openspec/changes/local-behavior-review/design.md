@@ -48,6 +48,7 @@ The reviewer is evaluated with the same neutral request on a faulty and a correc
 ## Risks / Trade-offs
 
 - Review quality is unmeasured; one live pass is one observation. The first paired runs (2026-11-27, glm-5.3-flash) found the cache-key defect on both faulty runs and repeated it on neither fixed run, but produced 3-9 findings on the nine-line fixture, so finding counts carry heavy noise and must not be read as quality. Those runs predate model inheritance: the child ran on the host default model, which is not recorded per run. The runner now passes the model with `--model` only, and the child inherits the calling session's model.
+- Measured noise picture (2026-11-27, same fixture and model, full reports kept per run in `evals/cache-identity/results/2026-11-27-zai-coding-plan-glm-5.3-flash/`): after the prompts began requiring a wrong outcome for every finding and routing the rest to an unnumbered notes section, counts fell from 9, 3, 8, 7 to 1, 0, 1, 0 — each faulty run's single finding is the seeded defect and neither fixed run numbers any finding, so the earlier counts were confirmed inflation, not defects. Still unknown: whether the rule under-reports real defects (a wrong-outcome claim the reviewer now suppresses into notes), and how the counts behave on a fixture with more than one seeded defect or on larger diffs, since every recorded run is still one defect on nine lines.
 - Comment detection sees line-start comments in patches only.
 - The caller model relays the report.
 

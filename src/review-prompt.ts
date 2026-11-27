@@ -1,6 +1,6 @@
 import type { TracedDefinition } from "./changed-definitions.js";
 import type { AddedComment } from "./comment-lines.js";
-import { NOT_VERIFIED_HEADING_TEXT } from "./report-shape.js";
+import { NOT_FINDINGS_HEADING_TEXT, NOT_VERIFIED_HEADING_TEXT } from "./report-shape.js";
 import type { ReviewInput } from "./review-selection.js";
 
 export const MAX_TOTAL_PATCH_CHARS = 200_000;
@@ -78,6 +78,7 @@ export function reviewPrompt(
     "- Open with a one-line verdict.",
     "- Number every finding in one sequence from 1 across the whole review, without restarting between groups of work.",
     "- Each finding with path, line, trigger (the condition that fires the defect), expected behavior, and actual behavior, stated in one or two sentences.",
+    `- A finding states behavior that is wrong for a concrete caller or input: name the caller or input and the wrong outcome it receives. A statement of correct behavior, a hardening idea with no current wrong outcome, or a style remark is not a finding: put it under a "## ${NOT_FINDINGS_HEADING_TEXT}" heading and never number it.`,
     "- Follow affected callers and consumers outside the diff when needed to establish impact, and cite the evidence you found.",
     `- End the report with a "## ${NOT_VERIFIED_HEADING_TEXT}" heading listing what you could not verify and why; do not present unverifiable claims as findings.`,
     "- Also report, with path and line, every comment the change adds that does not say why it exists (a workaround, an external-system constraint, an invariant, or an incident reference); phrase each such finding as a comment without a stated reason. Do not report comments that do say why.",
