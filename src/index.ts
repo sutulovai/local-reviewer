@@ -14,14 +14,24 @@ import {
 } from "./flow-review.js";
 import { GUARD_MESSAGE, reviewToolViolation } from "./review-guard.js";
 import { abortedReviewResult, delay, emptyReviewResult, errorMessage, REVIEW_TIMEOUT_MS } from "./review-limits.js";
+import { MAX_CONCURRENT_BATCHES, mergeBatchResults, planBatches } from "./review-batches.js";
+import type { ReviewBatch } from "./review-batches.js";
 import { composeShapedReport, shapeIssues, shapeRepairPrompt } from "./report-shape.js";
 import { composeDiffResult, coverageLine, coverageCounts } from "./review-coverage.js";
-import { reviewPrompt } from "./review-prompt.js";
+import { batchCharLimit, batchReviewPrompt, reviewPrompt } from "./review-prompt.js";
 import { selectChanges } from "./review-selection.js";
 import { childSessionModel, reviewedByLine } from "./review-session.js";
+import type { ChildSessionModel } from "./review-session.js";
 import type { ReviewInput } from "./review-selection.js";
 
 type CreatedSession = Awaited<ReturnType<Plugin.Context["session"]["create"]>>;
+
+const READ_ONLY_PERMISSIONS = [
+  { action: "*", resource: "*", effect: "deny" },
+  { action: "read", resource: "*", effect: "allow" },
+  { action: "glob", resource: "*", effect: "allow" },
+  { action: "grep", resource: "*", effect: "allow" },
+] as const;
 
 function finalAssistantText(messages: readonly unknown[]): string {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -77,6 +87,73 @@ async function shapeRepairTurn(
   const repaired = await repairReply(ctx, sessionID, startedAt, shapeRepairPrompt(issues));
   if (repaired === null) return report;
   return shapeIssues(repaired).length < issues.length ? repaired : report;
+}
+
+async function runBatchReview(
+  ctx: Plugin.Context,
+  guarded: Set<string>,
+  parentID: string,
+  callerModel: ChildSessionModel | undefined,
+  prompt: string,
+): Promise<string | null> {
+  let child: CreatedSession | undefined;
+  try {
+    const created = await ctx.session.create({
+      parentID,
+      title: "local-reviewer",
+      model: callerModel,
+      permissions: [...READ_ONLY_PERMISSIONS],
+    });
+    child = created;
+    guarded.add(created.id);
+    const startedAt = Date.now();
+    const answer = async (text: string): Promise<string> => {
+      await ctx.session.prompt({ sessionID: created.id, text });
+      await ctx.session.wait({ sessionID: created.id });
+      return finalAssistantText(await ctx.session.context({ sessionID: created.id }));
+    };
+    const review = answer(prompt);
+    const timedOut = await Promise.race([
+      review.then(() => false),
+      delay(REVIEW_TIMEOUT_MS).then(() => true),
+    ]);
+    if (timedOut) {
+      review.catch(() => undefined);
+      await ctx.session.interrupt({ sessionID: created.id }).catch(() => undefined);
+      return null;
+    }
+    const text = await review;
+    if (text === "") return null;
+    return await shapeRepairTurn(ctx, created.id, startedAt, text);
+  } catch {
+    return null;
+  } finally {
+    if (child !== undefined) {
+      guarded.delete(child.id);
+      await ctx.session.remove({ sessionID: child.id });
+    }
+  }
+}
+
+async function runBatchPool(
+  ctx: Plugin.Context,
+  guarded: Set<string>,
+  parentID: string,
+  callerModel: ChildSessionModel | undefined,
+  batches: readonly ReviewBatch[],
+  prompts: readonly string[],
+): Promise<readonly (string | null)[]> {
+  const outcomes: (string | null)[] = batches.map(() => null);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(MAX_CONCURRENT_BATCHES, batches.length) }, async () => {
+    while (next < batches.length) {
+      const index = next;
+      next += 1;
+      outcomes[index] = await runBatchReview(ctx, guarded, parentID, callerModel, prompts[index] ?? "");
+    }
+  });
+  await Promise.all(workers);
+  return outcomes;
 }
 
 async function finishFlowReport(
@@ -154,8 +231,53 @@ export default Plugin.define({
                 input.patch === null ? [] : changedDefinitionLocations(input.path, input.patch),
               );
               tracedDefinitions = await definitionReferences(ctx.location.directory, changedDefinitions);
-              coverage = coverageLine(coverageCounts(inputs));
-              prompt = reviewPrompt(inputs, commentLines, tracedDefinitions);
+              const limit = batchCharLimit();
+              const plan = planBatches(inputs, tracedDefinitions, limit);
+              const sizeLimited = new Set<string>(plan.batches.flatMap((batch) => [...batch.omitted]));
+              coverage = coverageLine(coverageCounts(inputs, limit, sizeLimited), plan.batches.length);
+              if (plan.batches.length === 1) {
+                prompt = reviewPrompt(inputs, commentLines, tracedDefinitions);
+              } else {
+                const caller = await ctx.session.get({ sessionID: context.sessionID });
+                const callerModel = childSessionModel(caller);
+                const excluded = inputs.filter((input) => input.excluded !== null);
+                const prompts = plan.batches.map((batch, index) =>
+                  batchReviewPrompt(batch, index + 1, plan.batches.length, commentLines, tracedDefinitions, excluded),
+                );
+                const outcomes = await runBatchPool(
+                  ctx,
+                  guarded,
+                  context.sessionID,
+                  callerModel,
+                  plan.batches,
+                  prompts,
+                );
+                if (outcomes.every((outcome) => outcome === null)) {
+                  return abortedReviewResult(
+                    "Review failed: every batch timed out or returned no report.",
+                    inputs,
+                    coverage,
+                  );
+                }
+                const merged = mergeBatchResults(
+                  plan.batches.map((batch, index) => ({
+                    name: batch.name,
+                    paths: batch.inputs.map((batchInput) => batchInput.path),
+                    report: outcomes[index] ?? null,
+                  })),
+                );
+                return {
+                  content: composeDiffResult(
+                    merged,
+                    commentLines,
+                    tracedDefinitions,
+                    inputs,
+                    reviewedByLine(callerModel),
+                    plan.batches.length,
+                    sizeLimited,
+                  ),
+                };
+              }
             } else {
               const candidates = await findFlowEntryPoints(ctx.location.directory, flow);
               prompt = flowPrompt(flow, candidates);
@@ -166,12 +288,7 @@ export default Plugin.define({
               parentID: context.sessionID,
               title: "local-reviewer",
               model: callerModel,
-              permissions: [
-                { action: "*", resource: "*", effect: "deny" },
-                { action: "read", resource: "*", effect: "allow" },
-                { action: "glob", resource: "*", effect: "allow" },
-                { action: "grep", resource: "*", effect: "allow" },
-              ],
+              permissions: [...READ_ONLY_PERMISSIONS],
             });
             child = created;
             guarded.add(created.id);

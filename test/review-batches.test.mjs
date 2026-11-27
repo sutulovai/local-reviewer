@@ -1,0 +1,247 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+const { planBatches, mergeBatchResults, MIN_MERGE_CHARS, MAX_CONCURRENT_BATCHES } = await import(
+  "../dist/review-batches.js"
+);
+const { batchCharLimit, MAX_TOTAL_PATCH_CHARS } = await import("../dist/review-prompt.js");
+
+function input(path, patch, extras = {}) {
+  return { path, status: "unstaged", patch, content: null, excluded: null, ...extras };
+}
+
+function traced(path, name, references) {
+  return { definition: { path, name, line: 1 }, references };
+}
+
+const batchPaths = (plan) => plan.batches.map((batch) => batch.inputs.map((item) => item.path));
+
+test("at most three batches run at once by constant", () => {
+  assert.equal(MAX_CONCURRENT_BATCHES, 3);
+});
+
+test("the minimum merge size constant is positive and below the prompt budget", () => {
+  assert.equal(MIN_MERGE_CHARS, 20_000);
+  assert.ok(MIN_MERGE_CHARS < MAX_TOTAL_PATCH_CHARS);
+});
+
+test("every patch fitting the limit forms exactly one batch", () => {
+  const plan = planBatches([input("b.py", "y".repeat(40)), input("a.ts", "x".repeat(50))], [], 200);
+  assert.equal(plan.batches.length, 1);
+  assert.deepEqual(batchPaths(plan), [["a.ts", "b.py"]]);
+  assert.equal(plan.batches[0]?.context.length, 0);
+  assert.equal(plan.batches[0]?.omitted.size, 0);
+});
+
+test("excluded inputs never enter a batch", () => {
+  const plan = planBatches(
+    [input("a.ts", "x".repeat(50)), input("blob.bin", null, { status: "untracked", excluded: "binary" })],
+    [],
+    40,
+  );
+  assert.deepEqual(batchPaths(plan).flat(), ["a.ts"]);
+});
+
+test("linked paths stay together across a rename", () => {
+  const inputs = [
+    input("old.ts", "x".repeat(400), { status: "deleted" }),
+    input("new.ts", "x".repeat(400), { status: "staged" }),
+    input("c.ts", "x".repeat(400)),
+  ];
+  const definitions = [traced("old.ts", "runJob", [{ path: "new.ts", line: 1 }])];
+  const plan = planBatches(inputs, definitions, 1000);
+  assert.equal(plan.batches.length, 2);
+  const renameBatch = plan.batches.find((batch) => batch.inputs.some((item) => item.path === "new.ts"));
+  assert.deepEqual(
+    renameBatch?.inputs.map((item) => item.path),
+    ["new.ts", "old.ts"],
+  );
+});
+
+test("a component is split by directory only when too large", () => {
+  const inputs = [
+    input("src/keep/a.ts", "x".repeat(300)),
+    input("src/keep/b.ts", "x".repeat(300)),
+    input("src/big/one.ts", "x".repeat(300)),
+    input("src/big/two.ts", "x".repeat(300)),
+  ];
+  const definitions = [
+    traced("src/keep/a.ts", "alpha", [{ path: "src/keep/b.ts", line: 2 }]),
+    traced("src/keep/b.ts", "beta", [{ path: "src/big/one.ts", line: 3 }]),
+    traced("src/big/one.ts", "gamma", [{ path: "src/big/two.ts", line: 4 }]),
+  ];
+  const split = planBatches(inputs, definitions, 1000);
+  assert.deepEqual(batchPaths(split), [
+    ["src/big/one.ts", "src/big/two.ts"],
+    ["src/keep/a.ts", "src/keep/b.ts"],
+  ]);
+  assert.deepEqual(
+    split.batches.map((batch) => batch.name),
+    ["src/big", "src/keep"],
+  );
+  const whole = planBatches(inputs, definitions, 2000);
+  assert.equal(whole.batches.length, 1);
+});
+
+test("tiny components merge with the one sharing the deepest common directory", () => {
+  const inputs = [
+    input("src/lib/deep/x.ts", "x".repeat(100)),
+    input("src/lib/deep/y.ts", "x".repeat(100)),
+    input("src/other/z.ts", "x".repeat(100)),
+    input("w.ts", "x".repeat(600)),
+  ];
+  const plan = planBatches(inputs, [], 500);
+  assert.equal(plan.batches.length, 2);
+  assert.deepEqual(batchPaths(plan), [
+    ["src/lib/deep/x.ts", "src/lib/deep/y.ts", "src/other/z.ts"],
+    ["w.ts"],
+  ]);
+  const oversized = plan.batches[1];
+  assert.deepEqual([...(oversized?.omitted ?? [])], ["w.ts"]);
+});
+
+test("a single path above the limit is its own batch with the patch omitted", () => {
+  const plan = planBatches([input("huge.ts", "x".repeat(600)), input("small.ts", "x".repeat(100))], [], 500);
+  const batches = plan.batches.map((batch) => batch.inputs.map((item) => item.path));
+  assert.ok(batches.some((paths) => paths.length === 1 && paths[0] === "huge.ts"));
+  const hugeBatch = plan.batches.find((batch) => batch.inputs[0]?.path === "huge.ts");
+  assert.deepEqual([...(hugeBatch?.omitted ?? [])], ["huge.ts"]);
+});
+
+test("entry-point batches come first and are named by their entry points", () => {
+  const big = "x".repeat(MIN_MERGE_CHARS + 1);
+  const inputs = [input("src/q/util.ts", "x".repeat(100)), input("src/p/handler.ts", big)];
+  const definitions = [traced("src/p/handler.ts", "handleRequest", [{ path: "unchanged.ts", line: 5 }])];
+  const plan = planBatches(inputs, definitions, MIN_MERGE_CHARS + 100);
+  assert.deepEqual(batchPaths(plan), [["src/p/handler.ts"], ["src/q/util.ts"]]);
+  assert.equal(plan.batches[0]?.name, "handleRequest");
+  assert.equal(plan.batches[1]?.name, "src/q");
+});
+
+test("planning is deterministic on shuffled input", () => {
+  const inputs = [
+    input("src/keep/a.ts", "x".repeat(300)),
+    input("src/keep/b.ts", "x".repeat(300)),
+    input("src/big/one.ts", "x".repeat(300)),
+    input("src/big/two.ts", "x".repeat(300)),
+  ];
+  const definitions = [
+    traced("src/keep/a.ts", "alpha", [{ path: "src/keep/b.ts", line: 2 }]),
+    traced("src/keep/b.ts", "beta", [{ path: "src/big/one.ts", line: 3 }]),
+    traced("src/big/one.ts", "gamma", [{ path: "src/big/two.ts", line: 4 }]),
+  ];
+  const first = planBatches(inputs, definitions, 1000);
+  const second = planBatches([...inputs].reverse(), [...definitions].reverse(), 1000);
+  assert.deepEqual(batchPaths(second), batchPaths(first));
+  assert.deepEqual(
+    second.batches.map((batch) => batch.name),
+    first.batches.map((batch) => batch.name),
+  );
+});
+
+test("a cross-batch reference attaches the defining patch capped to the remaining budget", () => {
+  const inputs = [input("mod/a/a.ts", "x".repeat(400)), input("mod/b/b.ts", "x".repeat(400))];
+  const definitions = [traced("mod/a/a.ts", "runJob", [{ path: "mod/b/b.ts", line: 9 }])];
+  const plan = planBatches(inputs, definitions, 500);
+  assert.equal(plan.batches.length, 2);
+  const consumer = plan.batches.find((batch) => batch.inputs.some((item) => item.path === "mod/b/b.ts"));
+  assert.equal(consumer?.context.length, 1);
+  assert.equal(consumer?.context[0]?.path, "mod/a/a.ts");
+  assert.equal(consumer?.context[0]?.name, "runJob");
+  assert.equal(consumer?.context[0]?.patch.length, 100);
+  assert.equal(consumer?.context[0]?.truncated, true);
+  const producer = plan.batches.find((batch) => batch.inputs.some((item) => item.path === "mod/a/a.ts"));
+  assert.equal(producer?.context.length, 0);
+});
+
+test("a context patch with no remaining budget is carried as empty and marked truncated", () => {
+  const inputs = [input("mod/a/a.ts", "x".repeat(400)), input("mod/b/b.ts", "x".repeat(500))];
+  const definitions = [traced("mod/a/a.ts", "runJob", [{ path: "mod/b/b.ts", line: 9 }])];
+  const plan = planBatches(inputs, definitions, 500);
+  const consumer = plan.batches.find((batch) => batch.inputs.some((item) => item.path === "mod/b/b.ts"));
+  assert.deepEqual(consumer?.context[0]?.patch, "");
+  assert.equal(consumer?.context[0]?.truncated, true);
+});
+
+const BATCH_ONE_REPORT = [
+  "The request path loses its deadline guard.",
+  "",
+  "1. src/a.ts:5 removes the deadline guard, so a stalled request never rejects and no error reaches the caller.",
+  "2. src/b.ts:6 retries a cancelled request instead of failing it, so the caller sees a duplicate write.",
+  "",
+  "## Notes (not findings)",
+  "",
+  "1. src/a.ts:9 the stored value format is correct as written.",
+  "",
+  "## Not verified",
+  "",
+  "- Did not run the integration test, because the reviewer cannot execute code.",
+].join("\n");
+
+const BATCH_TWO_REPORT = [
+  "The batch two files are correct.",
+  "",
+  "1. src/a.ts:5 removes the deadline guard, so a stalled request never rejects and no error reaches the caller.",
+  "2. src/c.ts:7 passes the raw response to the caller, which expects a parsed body and renders the JSON text.",
+  "",
+  "## Not verified",
+  "",
+  "- Nothing else came up.",
+].join("\n");
+
+function findingNumbers(merged, citations) {
+  const wanted = new Set(citations);
+  return [...merged.matchAll(/^(\d+)\. (src\/[a-z]+\.ts:\d+)/gm)]
+    .filter((match) => wanted.has(match[2]))
+    .map((match) => Number.parseInt(match[1], 10));
+}
+
+test("a failed batch is named with its paths and the other batches are still returned", () => {
+  const merged = mergeBatchResults([
+    { name: "src/a", paths: ["src/a.ts", "src/b.ts"], report: null },
+    { name: "src/c", paths: ["src/c.ts"], report: BATCH_TWO_REPORT },
+  ]);
+  assert.ok(merged.includes("## Batch: src/a (not reviewed)"));
+  assert.ok(merged.includes("- src/a.ts"));
+  assert.ok(merged.includes("- src/b.ts"));
+  assert.deepEqual(findingNumbers(merged, ["src/a.ts:5", "src/c.ts:7"]), [1, 2]);
+  assert.ok(merged.includes("src/c.ts:7"));
+  assert.ok(merged.includes("Nothing else came up."));
+});
+
+test("mergeBatchResults renumbers into one sequence and keeps a duplicate finding once", () => {
+  const merged = mergeBatchResults([
+    { name: "src/a", paths: ["src/a.ts"], report: BATCH_ONE_REPORT },
+    { name: "src/c", paths: ["src/c.ts"], report: BATCH_TWO_REPORT },
+  ]);
+  const wanted = ["src/a.ts:5", "src/b.ts:6", "src/c.ts:7"];
+  const pairs = [...merged.matchAll(/^(\d+)\. (src\/[a-z]+\.ts:\d+)/gm)]
+    .filter((match) => wanted.includes(match[2]))
+    .map((match) => [match[2], Number.parseInt(match[1], 10)]);
+  assert.deepEqual(pairs, [
+    ["src/a.ts:5", 1],
+    ["src/b.ts:6", 2],
+    ["src/c.ts:7", 3],
+  ]);
+  assert.equal(merged.includes("The request path loses its deadline guard."), true);
+  assert.ok(merged.includes("## Batch: src/a"));
+  assert.ok(merged.includes("## Batch: src/c"));
+  assert.ok(merged.includes("Did not run the integration test"));
+  assert.ok(merged.includes("the stored value format is correct"));
+});
+
+test("a batch report without a not-verified section still renders one", () => {
+  const merged = mergeBatchResults([
+    { name: "src/a", paths: ["src/a.ts"], report: "All checked paths behave correctly." },
+  ]);
+  assert.ok(merged.includes("Not verified:"));
+  assert.ok(merged.includes("The reviewer stated nothing for this batch."));
+});
+
+test("batchCharLimit falls back to the prompt budget", () => {
+  assert.equal(batchCharLimit({}), MAX_TOTAL_PATCH_CHARS);
+  assert.equal(batchCharLimit({ LOCAL_REVIEWER_BATCH_LIMIT: "not-a-number" }), MAX_TOTAL_PATCH_CHARS);
+  assert.equal(batchCharLimit({ LOCAL_REVIEWER_BATCH_LIMIT: "0" }), MAX_TOTAL_PATCH_CHARS);
+  assert.equal(batchCharLimit({ LOCAL_REVIEWER_BATCH_LIMIT: "-5" }), MAX_TOTAL_PATCH_CHARS);
+  assert.equal(batchCharLimit({ LOCAL_REVIEWER_BATCH_LIMIT: "500" }), 500);
+});

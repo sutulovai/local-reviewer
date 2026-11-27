@@ -13,8 +13,12 @@ export interface CoverageCounts {
   readonly reasons: Readonly<Record<string, number>>;
 }
 
-export function coverageCounts(inputs: readonly ReviewInput[], limit = MAX_TOTAL_PATCH_CHARS): CoverageCounts {
-  const omitted = patchesOverBudget(inputs, limit);
+export function coverageCounts(
+  inputs: readonly ReviewInput[],
+  limit = MAX_TOTAL_PATCH_CHARS,
+  sizeLimited: ReadonlySet<string> = patchesOverBudget(inputs, limit),
+): CoverageCounts {
+  const omitted = sizeLimited;
   const reasons: Record<string, number> = {};
   let offered = 0;
   let withoutPatch = 0;
@@ -60,6 +64,8 @@ export function composeDiffResult(
   tracedDefinitions: readonly TracedDefinition[],
   inputs: readonly ReviewInput[],
   reviewedBy: string,
+  batches = 1,
+  sizeLimited?: ReadonlySet<string>,
 ): string {
   const unaddressed = unaddressedComments(report, commentLines);
   const untraced = untracedDefinitions(report, tracedDefinitions);
@@ -85,5 +91,5 @@ export function composeDiffResult(
       content += `\n- ${input.path} (${input.status}): ${input.excluded}`;
     }
   }
-  return `${coverageLine(coverageCounts(inputs))}\n${composeShapedReport(content)}\n\n${reviewedBy}`;
+  return `${coverageLine(coverageCounts(inputs, MAX_TOTAL_PATCH_CHARS, sizeLimited), batches)}\n${composeShapedReport(content)}\n\n${reviewedBy}`;
 }

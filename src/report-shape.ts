@@ -118,6 +118,49 @@ export function numberedFindings(report: string): readonly NumberedFinding[] {
   return parseFindings(report.split("\n")).findings;
 }
 
+export function findingCitation(text: string): string | null {
+  return text.match(CITATION)?.[0] ?? null;
+}
+
+export interface BatchReportParts {
+  readonly verdict: string;
+  readonly findings: readonly NumberedFinding[];
+  readonly notes: readonly string[];
+  readonly notVerified: readonly string[];
+  readonly other: readonly string[];
+}
+
+const NOTES_HEADING = /notes/i;
+
+export function batchReportParts(report: string): BatchReportParts {
+  const lines = report.split("\n");
+  const { findings, consumed } = parseFindings(lines);
+  let mode: "body" | "notes" | "notVerified" | "other" = "body";
+  let verdict = "";
+  const notes: string[] = [];
+  const notVerified: string[] = [];
+  const other: string[] = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] ?? "";
+    if (consumed.has(index)) continue;
+    const label = headingLabel(line);
+    if (label !== null) {
+      mode = isNotVerifiedHeading(line) ? "notVerified" : NOTES_HEADING.test(label) ? "notes" : "other";
+      continue;
+    }
+    if (line.trim() === "") continue;
+    if (mode === "body") {
+      if (verdict === "") verdict = line.trim();
+      else other.push(line);
+      continue;
+    }
+    if (mode === "notes") notes.push(line);
+    else if (mode === "notVerified") notVerified.push(line);
+    else other.push(line);
+  }
+  return { verdict, findings, notes, notVerified, other };
+}
+
 function sentenceCount(text: string): number {
   return text.replace(CITATION, "").match(/[.!?]+(?=\s|$)/gm)?.length ?? 0;
 }

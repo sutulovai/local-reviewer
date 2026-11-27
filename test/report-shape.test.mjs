@@ -6,6 +6,8 @@ const {
   shapeIssues,
   summaryLine,
   numberedFindings,
+  batchReportParts,
+  findingCitation,
   MAX_FINDING_SENTENCES,
   MAX_FINDING_LENGTH,
   MIN_FINDING_LENGTH,
@@ -560,4 +562,45 @@ test("unnumbered citation lines under an excluded section do not report no_numbe
     "- Nothing else came up.",
   ].join("\n");
   assert.deepEqual(shapeIssues(report), []);
+});
+
+const BATCH_REPORT = [
+  "The request path loses its deadline guard.",
+  "",
+  "1. src/timeout.ts:12 removes the deadline guard, so a stalled request never rejects.",
+  "   The guard used to reject at src/timeout.ts:12 before the socket opened.",
+  "2. src/client.ts:40 passes the raw response to the caller. The caller expects a parsed body.",
+  "",
+  "trailing prose without a heading",
+  "",
+  "## Notes (not findings)",
+  "",
+  "1. src/cache.py:6 correctly derives the key from both inputs; behavior here is correct for every caller.",
+  "",
+  "## Not verified",
+  "",
+  "- Did not run the integration test, because the reviewer cannot execute code.",
+].join("\n");
+
+test("batchReportParts splits a batch report into verdict, findings, notes, and not-verified lines", () => {
+  const parts = batchReportParts(BATCH_REPORT);
+  assert.equal(parts.verdict, "The request path loses its deadline guard.");
+  assert.deepEqual(
+    parts.findings.map((finding) => finding.number),
+    [1, 2],
+  );
+  assert.equal(parts.findings[0]?.text.includes("before the socket opened"), true);
+  assert.equal(parts.findings.some((finding) => finding.text.includes("src/cache.py:6")), false);
+  assert.deepEqual(parts.notes, ["1. src/cache.py:6 correctly derives the key from both inputs; behavior here is correct for every caller."]);
+  assert.deepEqual(parts.notVerified, ["- Did not run the integration test, because the reviewer cannot execute code."]);
+  assert.deepEqual(parts.other, ["trailing prose without a heading"]);
+});
+
+test("batchReportParts returns an empty verdict when the report has none", () => {
+  assert.deepEqual(batchReportParts(""), { verdict: "", findings: [], notes: [], notVerified: [], other: [] });
+});
+
+test("findingCitation returns the first path:line citation of a finding", () => {
+  assert.equal(findingCitation("see `src/timeout.ts:12` first, then src/other.ts:3"), "src/timeout.ts:12");
+  assert.equal(findingCitation("no location here"), null);
 });

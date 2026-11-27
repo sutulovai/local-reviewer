@@ -1,5 +1,6 @@
 import type { TracedDefinition } from "./changed-definitions.js";
 import type { AddedComment } from "./comment-lines.js";
+import type { ReviewBatch } from "./review-batches.js";
 import { NOT_FINDINGS_HEADING_TEXT, NOT_VERIFIED_HEADING_TEXT } from "./report-shape.js";
 import type { ReviewInput } from "./review-selection.js";
 
@@ -19,6 +20,72 @@ export function patchesOverBudget(inputs: readonly ReviewInput[], limit: number)
   return omitted;
 }
 
+export function batchCharLimit(env: Partial<Record<string, string>> = process.env): number {
+  const raw = env.LOCAL_REVIEWER_BATCH_LIMIT;
+  if (raw === undefined) return MAX_TOTAL_PATCH_CHARS;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : MAX_TOTAL_PATCH_CHARS;
+}
+
+const REPORT_RULES = [
+  "Report:",
+  "- Open with a one-line verdict.",
+  "- Number every finding in one sequence from 1 across the whole review, without restarting between groups of work.",
+  "- Each finding with path, line, trigger (the condition that fires the defect), expected behavior, and actual behavior, stated in one or two sentences.",
+  `- A finding states behavior that is wrong for a concrete caller or input: name the caller or input and the wrong outcome it receives. A statement of correct behavior, a hardening idea with no current wrong outcome, or a style remark is not a finding: put it under a "## ${NOT_FINDINGS_HEADING_TEXT}" heading and never number it.`,
+  "- Follow affected callers and consumers outside the diff when needed to establish impact, and cite the evidence you found.",
+  `- End the report with a "## ${NOT_VERIFIED_HEADING_TEXT}" heading listing what you could not verify and why; do not present unverifiable claims as findings.`,
+  "- Also report, with path and line, every comment the change adds that does not say why it exists (a workaround, an external-system constraint, an invariant, or an incident reference); phrase each such finding as a comment without a stated reason. Do not report comments that do say why.",
+  "- Write no comments yourself.",
+];
+
+function commentLinesBlock(lines: readonly AddedComment[]): string[] {
+  if (lines.length === 0) return [];
+  return [
+    "",
+    "Added comment lines (facts from the diffs):",
+    ...lines.map((comment) => `- ${comment.path}:${comment.line}`),
+    "Judge each one in the report: does it say why it exists?",
+  ];
+}
+
+function definitionsBlock(definitions: readonly TracedDefinition[]): string[] {
+  if (definitions.length === 0) return [];
+  const lines = ["", "Changed definitions and their references (facts from the diffs and git grep):"];
+  for (const entry of definitions) {
+    if (entry.references.length === 0) {
+      lines.push(`- ${entry.definition.name} at ${entry.definition.path}:${entry.definition.line} (no references found elsewhere)`);
+      continue;
+    }
+    lines.push(`- ${entry.definition.name} at ${entry.definition.path}:${entry.definition.line}, referenced at:`);
+    for (const reference of entry.references) {
+      lines.push(`  - ${reference.path}:${reference.line}`);
+    }
+  }
+  lines.push(
+    "For each listed reference, state in the report whether this change alters what that caller receives; when it does not, name the guard or check that prevents the effect.",
+  );
+  return lines;
+}
+
+function excludedBlock(excluded: readonly ReviewInput[]): string[] {
+  if (excluded.length === 0) return [];
+  return [
+    "",
+    "Excluded inputs (not reviewed):",
+    ...excluded.map((input) => `- ${input.path} (${input.status}): ${input.excluded}`),
+  ];
+}
+
+function inputBlock(input: ReviewInput, omitted: boolean): string[] {
+  if (omitted) {
+    return [`- ${input.path}: patch omitted (total diff size limit); read the file with the read tool`, ""];
+  }
+  const lines = [`- ${input.path} (${input.status})`];
+  if (input.patch !== null) lines.push("", "```diff", input.patch.trimEnd(), "```", "");
+  return lines;
+}
+
 export function reviewPrompt(
   inputs: readonly ReviewInput[],
   commentLines: readonly AddedComment[],
@@ -34,55 +101,49 @@ export function reviewPrompt(
     "Changed inputs:",
   ];
   for (const input of reviewed) {
-    if (omitted.has(input.path)) {
-      lines.push(`- ${input.path}: patch omitted (total diff size limit); read the file with the read tool`, "");
-      continue;
-    }
-    lines.push(`- ${input.path} (${input.status})`);
-    if (input.patch !== null) {
-      lines.push("", "```diff", input.patch.trimEnd(), "```", "");
-    }
+    lines.push(...inputBlock(input, omitted.has(input.path)));
   }
-  if (commentLines.length > 0) {
-    lines.push("", "Added comment lines (facts from the diffs):");
-    for (const comment of commentLines) {
-      lines.push(`- ${comment.path}:${comment.line}`);
-    }
-    lines.push("Judge each one in the report: does it say why it exists?");
+  lines.push(...commentLinesBlock(commentLines));
+  lines.push(...definitionsBlock(definitions));
+  lines.push(...excludedBlock(excluded));
+  lines.push("", ...REPORT_RULES);
+  return lines.join("\n");
+}
+
+export function batchReviewPrompt(
+  batch: ReviewBatch,
+  batchIndex: number,
+  totalBatches: number,
+  commentLines: readonly AddedComment[],
+  definitions: readonly TracedDefinition[],
+  excluded: readonly ReviewInput[],
+): string {
+  const paths = new Set(batch.inputs.map((input) => input.path));
+  const lines = [
+    "Review the current changes in this repository.",
+    "Use only the read, glob, and grep tools. You have no write, edit, or shell access.",
+    "",
+    `The diff is split into ${totalBatches} batches; this is batch ${batchIndex} of ${totalBatches}. Review only the paths in this batch; other batches review the rest of the diff.`,
+    "",
+    "Changed inputs in this batch:",
+  ];
+  for (const input of batch.inputs) {
+    lines.push(...inputBlock(input, batch.omitted.has(input.path)));
   }
-  if (definitions.length > 0) {
-    lines.push("", "Changed definitions and their references (facts from the diffs and git grep):");
-    for (const entry of definitions) {
-      if (entry.references.length === 0) {
-        lines.push(`- ${entry.definition.name} at ${entry.definition.path}:${entry.definition.line} (no references found elsewhere)`);
+  if (batch.context.length > 0) {
+    lines.push("", "Changed definitions that paths in this batch reference, defined in other batches (context only; other batches review those files):");
+    for (const entry of batch.context) {
+      if (entry.patch === "") {
+        lines.push(`- ${entry.name} at ${entry.path}: patch not carried (context size limit); read the file with the read tool if needed`);
         continue;
       }
-      lines.push(`- ${entry.definition.name} at ${entry.definition.path}:${entry.definition.line}, referenced at:`);
-      for (const reference of entry.references) {
-        lines.push(`  - ${reference.path}:${reference.line}`);
-      }
-    }
-    lines.push(
-      "For each listed reference, state in the report whether this change alters what that caller receives; when it does not, name the guard or check that prevents the effect.",
-    );
-  }
-  if (excluded.length > 0) {
-    lines.push("", "Excluded inputs (not reviewed):");
-    for (const input of excluded) {
-      lines.push(`- ${input.path} (${input.status}): ${input.excluded}`);
+      lines.push(`- ${entry.name} at ${entry.path}:`, "", "```diff", entry.patch.trimEnd(), "```");
+      if (entry.truncated) lines.push("(the excerpt above was cut by the context size limit)");
     }
   }
-  lines.push(
-    "",
-    "Report:",
-    "- Open with a one-line verdict.",
-    "- Number every finding in one sequence from 1 across the whole review, without restarting between groups of work.",
-    "- Each finding with path, line, trigger (the condition that fires the defect), expected behavior, and actual behavior, stated in one or two sentences.",
-    `- A finding states behavior that is wrong for a concrete caller or input: name the caller or input and the wrong outcome it receives. A statement of correct behavior, a hardening idea with no current wrong outcome, or a style remark is not a finding: put it under a "## ${NOT_FINDINGS_HEADING_TEXT}" heading and never number it.`,
-    "- Follow affected callers and consumers outside the diff when needed to establish impact, and cite the evidence you found.",
-    `- End the report with a "## ${NOT_VERIFIED_HEADING_TEXT}" heading listing what you could not verify and why; do not present unverifiable claims as findings.`,
-    "- Also report, with path and line, every comment the change adds that does not say why it exists (a workaround, an external-system constraint, an invariant, or an incident reference); phrase each such finding as a comment without a stated reason. Do not report comments that do say why.",
-    "- Write no comments yourself.",
-  );
+  lines.push(...commentLinesBlock(commentLines.filter((comment) => paths.has(comment.path))));
+  lines.push(...definitionsBlock(definitions.filter((entry) => paths.has(entry.definition.path))));
+  lines.push(...excludedBlock(excluded));
+  lines.push("", ...REPORT_RULES);
   return lines.join("\n");
 }
