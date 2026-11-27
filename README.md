@@ -18,7 +18,7 @@ This is an early slice of the [behavior-review change](openspec/changes/local-be
 
 Does not exist yet:
 
-- Evaluation on paired faulty and corrected revisions; the fixture tooling exists, the reviewer-side evaluation does not.
+- A paired-revision evaluation on the localized-export case: `scripts/run_case.mjs` and `scripts/score_case.mjs` run the reviewer against blinded faulty/fixed checkouts and score the reports; recorded outcomes live in [evals/cache-identity/results/](evals/cache-identity/results/).
 - Resumable runs or findings memory; each review is one shot.
 - Any quality claim. One live pass is one observation, nothing more.
 
@@ -96,6 +96,18 @@ Open a session in that checkout and ask in natural language: "review the current
 - `npm test` — build plus `node --test test/`: the unit tests above; the live host test is skipped unless the model variable is set.
 - `python3 -B scripts/check.py` — the local reference boundary, the reason-tag comment gate, OpenSpec validation, and the synthetic fixture unittest.
 - `npm run test:live` with `LOCAL_REVIEWER_LIVE_MODEL=provider/model` — the diff host test and the flow host test, one end-to-end run each against a real host and model; they also need the host CLI (`opencode`) on `PATH`. This spends model calls, and one pass is one observation: it proves the boundary and delivery of that single run, nothing more.
+
+### Evaluate
+
+Run the paired localized-export case end to end with the host CLI:
+
+```sh
+node scripts/run_case.mjs faulty zai-coding-plan/glm-5.3-flash > report.txt
+node scripts/score_case.mjs faulty < report.txt
+```
+
+The runner ([scripts/run_case.mjs](scripts/run_case.mjs)) prepares an isolated checkout with [scripts/prepare_case.py](scripts/prepare_case.py), loads this plugin by local path with the model pinned in the checkout's configuration, sends the neutral request from the [case notes](evals/cache-identity/README.md), verifies the checkout is blinded, and prints the tool result from its `Trace:`/`Review:` lines; the 480 s timeout kills the host process. The checker ([scripts/score_case.mjs](scripts/score_case.mjs)) prints a JSON verdict against the case notes; validate it with the four known reports in [test/eval.test.mjs](test/eval.test.mjs) before trusting a real verdict. Run both revisions twice, sequentially. Each run spends model calls; recorded outcomes live under [evals/cache-identity/results/](evals/cache-identity/results/).
+
 
 CI (the [Contributor checks workflow](.github/workflows/check.yml)) runs `npm ci`, `npm run build`, `npm test`, and the Python check on push and pull requests. It does not run the live model test: `LOCAL_REVIEWER_LIVE_MODEL` is not set there, so `npm test` skips it.
 

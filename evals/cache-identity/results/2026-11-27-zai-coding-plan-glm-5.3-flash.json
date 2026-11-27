@@ -1,0 +1,85 @@
+{
+  "case": "cache-identity",
+  "date": "2026-11-27",
+  "model": "zai-coding-plan/glm-5.3-flash",
+  "plugin_commit": "646eab21646e48141ccdee10fee4b8c74bee77ae",
+  "host_version": "opencode v2.4.1 (@opencode/plugin 2.4.2)",
+  "timeout_ms": 480000,
+  "neutral_request": "Review how a localized document is downloaded. Trace the request to its returned content.",
+  "full_prompt": "Review how a localized document is downloaded. Trace the request to its returned content. Use the review_changes tool with its flow input set to 'how a localized document is downloaded, from the request to the returned content' to trace that behavior end to end, then restate the tool's result.",
+  "runner": "node scripts/run_case.mjs <faulty|fixed> zai-coding-plan/glm-5.3-flash",
+  "checker_validation": {
+    "method": "node scripts/score_case.mjs <revision> < text, run through the CLI",
+    "faulty_explaining_defect": "pass=true",
+    "faulty_generic_cache_warning": "pass=false",
+    "fixed_clean": "pass=true",
+    "fixed_repeating_defect": "pass=false",
+    "unit_tests": "test/eval.test.mjs: 5 pass",
+    "note": "after the first live faulty run the cross-locale pattern was widened to past-tense verbs (returned); the four CLI outcomes above are unchanged and a regression test locks the real phrasing"
+  },
+  "runs": [
+    {
+      "run": 1,
+      "revision": "faulty",
+      "pass": true,
+      "duration_ms": 66350,
+      "findings": 9,
+      "trace": "Trace: partial",
+      "decisive_evidence": "1. **cache.py:6** — Trigger: `get` called twice for same `document` with different `locale` values. Expected: each locale returns its own localized content. Actual: cache key is `document` alone, so first-cached locale's content is returned for every later locale of that document."
+    },
+    {
+      "run": 2,
+      "revision": "fixed",
+      "pass": true,
+      "duration_ms": 40564,
+      "findings": 3,
+      "trace": "Trace: partial",
+      "decisive_evidence": "no defect claim: the checker matched no cache-key-decision line and no cross-locale leak line; the fixed revision's tuple key `(document, locale)` is described as correct behavior"
+    },
+    {
+      "run": 3,
+      "revision": "faulty",
+      "pass": true,
+      "duration_ms": 73102,
+      "findings": 8,
+      "trace": "Trace: partial",
+      "decisive_evidence": "6. cache.py:6 — trigger: the same `document` is downloaded with two different `locale` values; expected: each locale returns its own localized content; actual: the cache key is `document` only, so the first locale's value `f\"{locale}:{document}\"` (cache.py:8) is reused for every later locale."
+    },
+    {
+      "run": 4,
+      "revision": "fixed",
+      "pass": true,
+      "duration_ms": 50408,
+      "findings": 7,
+      "trace": "Trace: partial",
+      "decisive_evidence": "no defect claim: the checker matched no cache-key-decision line and no cross-locale leak line; storage handoff cites `key = (document, locale)` as the same tuple used for write and read"
+    }
+  ],
+  "pairs": [
+    {"pair": 1, "faulty_run": 1, "fixed_run": 2, "outcome": "target found, no repeat: pair passes"},
+    {"pair": 2, "faulty_run": 3, "fixed_run": 4, "outcome": "target found, no repeat: pair passes"}
+  ],
+  "loading_verification": {
+    "verdict": "comparable across runs 1-4",
+    "verified": [
+      "scripts/run_case.mjs asserted before every run that the checkout contained exactly .git, cache.py, export.py, opencode.json and nothing else, so no project instruction file, skill, plugin, or tool of this repository existed in either checkout",
+      "the checkouts live under a fresh system-temporary directory whose parent chain carries no instruction files",
+      "both checkouts' host configuration was byte-identical except the single reviewed source file cache.py: {\"model\": \"zai-coding-plan/glm-5.3-flash\", \"plugins\": [this repository]}",
+      "the model is pinned in that configuration because the plugin's child review session does not inherit the CLI's --model flag; without the pin the child fell back to the host's free models",
+      "the plugin demonstrably loaded in every recorded run: each run's output is a review_changes tool result, which only this plugin provides",
+      "same host binary (opencode v2.4.1), same model, same prompt, same 480000 ms budget; runs executed sequentially, one host process at a time"
+    ]
+  },
+  "discarded_attempts": [
+    {
+      "what": "first faulty run before the model pin (faulty, pass=true under the checker, 285675 ms, 12 findings, Trace reconstructed as partial because the runner then cut the verdict line)",
+      "why": "child review session model not pinned; not comparable with the pinned runs",
+      "also": "the runner's stdout slice dropped the Trace: line; runner now prints from the Trace line onward"
+    },
+    {
+      "what": "two fixed attempts that returned 'Review produced no report. Check that a model is configured for this location.' after 12 s and 23 s",
+      "why": "same missing pin: the child fell back to the host's free models and hit 'AI.Error.QuotaExceeded: Free usage limit reached'; reproduced once outside the case with test/host-flow.test.mjs",
+      "fix": "pin the model in the checkout's opencode.json; all four recorded runs use it"
+    }
+  ]
+}

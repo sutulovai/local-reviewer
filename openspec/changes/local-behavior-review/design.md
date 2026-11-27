@@ -41,7 +41,7 @@ The reviewer is evaluated with the same neutral request on a faulty and a correc
 
 ## Risks / Trade-offs
 
-- Review quality is unmeasured; one live pass is one observation.
+- Review quality is unmeasured; one live pass is one observation. The first paired runs (2026-11-27, glm-5.3-flash) found the cache-key defect on both faulty runs and repeated it on neither fixed run, but produced 3-9 findings on the nine-line fixture, so finding counts carry heavy noise and must not be read as quality. The child review session does not inherit the CLI `--model`; the evaluation runner pins the model in the reviewed checkout's configuration or the child falls back to the host's free models.
 - Comment detection sees line-start comments in patches only.
 - The caller model relays the report.
 

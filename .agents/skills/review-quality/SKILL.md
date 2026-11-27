@@ -7,24 +7,15 @@ description: Use when evaluating a reviewer's defect detection, changing review 
 
 Use a paired case to distinguish a reviewer that finds a defect from one that repeats the same suspicion on any revision.
 
-## Prepare (coordinator)
+## Prepare and run (coordinator)
 
-Run `python3 -B scripts/check.py` from the project root. For the public localized-export case, use the [grader notes](../../../evals/cache-identity/README.md) to obtain the neutral request and scoring criteria. Prepare separate, previously nonexistent directories outside this repository:
-
-```sh
-python3 scripts/prepare_case.py faulty "$FIRST_CHECKOUT"
-python3 scripts/prepare_case.py fixed "$SECOND_CHECKOUT"
-```
-
-Set both variables to opaque paths. Vary assignment order between comparisons. Each directory contains just the candidate code and one neutral Git commit. The oracle, notes and counterpart belong to the grader. File separation is not a sandbox: restrict the review session's tools to its assigned checkout. If isolation is unavailable, label the run unblinded.
-
-## Run (two fresh reviewers)
-
-Give each reviewer only the same neutral request and its own checkout. Keep model, tools, and budget identical. Do not share the other session's history or let either reviewer read the case directory, run the oracle, or see revision labels. If the plugin is unavailable, report that; a coding agent's unaided answer is not a plugin result.
+Run `python3 -B scripts/check.py` from the project root. For the public localized-export case, `node scripts/run_case.mjs <faulty|fixed> <model>` prepares the isolated checkout with [scripts/prepare_case.py](../../../scripts/prepare_case.py) into a fresh temporary directory, writes a host configuration that loads the plugin by local path, runs `opencode run --standalone` there with the neutral request from the [grader notes](../../../evals/cache-identity/README.md), and prints the review tool's result from its `Review:` line. The runner refuses a checkout that is not blinded: it must contain only the two source files, the host configuration, and Git metadata, so the reviewer session sees no case directory, oracle, notes, or revision label. Keep the model identical across both revisions and run the pair sequentially.
 
 ## Score (coordinator)
 
-Collect both original reports before revealing the assignment. Compare cited locations and causal claims to actual source. Score separately:
+Pipe a run's output through `node scripts/score_case.mjs <faulty|fixed> < report.txt`; it prints a JSON verdict with `revision`, `pass`, the matched evidence lines, the finding count from the `Review:` summary line, and the `Trace:` verdict. The checker is textual: validate it against known-good and known-bad reports ([test/eval.test.mjs](../../../test/eval.test.mjs) covers four; the recorded CLI outcomes are in the [case notes](../../../evals/cache-identity/README.md)) before trusting a verdict on a real run.
+
+Collect both original reports before revealing the assignment; compare cited locations and causal claims to actual source. Score each arm, then combine:
 
 | Faulty revision | Fixed revision | Interpretation |
 |---|---|---|
