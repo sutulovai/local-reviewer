@@ -1,6 +1,6 @@
 # Local Reviewer
 
-A plugin for the OpenCode coding agent that reviews the uncommitted changes of the local Git checkout it is loaded in. The review runs in a separate read-only child session, and the report comes back as a tool result the developer can check against the diff. No review service, no repository host account, no network access; the only model used is the one the host already has configured.
+A plugin for the OpenCode coding agent that reviews the uncommitted changes of the local Git checkout it is loaded in, or traces a named behavior end to end through the same checkout. The review runs in a separate read-only child session, and the report comes back as a tool result the developer can check against the diff. No review service, no repository host account, no network access; the only model used is the one the host already has configured.
 
 Observed host range: developed and run on OpenCode v2.4.1 with `@opencode/plugin` 2.4.2 (Promise API); the package declares peer compatibility with `@opencode/plugin` `^2.4.1` and needs Node 22.12 or newer.
 
@@ -13,10 +13,10 @@ This is an early slice of the [behavior-review change](openspec/changes/local-be
 - A read-only child session for the review, restricted by three independent mechanisms.
 - Added-comment extraction from patches, listed to the reviewer, with a mechanical fallback appended to the report.
 - Changed-definition extraction from patches with whole-repository reference search (`git grep`), listed to the reviewer per definition, with a mechanical fallback appended to the report for references the report does not cite.
+- A whole-behavior mode: with a `flow` description, the plugin finds candidate entry points by keyword search and the same restricted child traces the behavior; the result opens with a code-derived `Trace:` verdict line.
 
 Does not exist yet:
 
-- The whole-workflow review mode (a named behavior traced without a diff).
 - The spec's report shape: one-line verdict, one numbering sequence, closing not-verified list.
 - Evaluation on paired faulty and corrected revisions; the fixture tooling exists, the reviewer-side evaluation does not.
 - Resumable runs or findings memory; each review is one shot.
@@ -34,6 +34,8 @@ Does not exist yet:
 8. The child is awaited with a 600,000 ms (10-minute) timeout. On expiry the child session is interrupted and removed, and the tool result reports the timeout and lists the inputs the review was going to cover. Any thrown error returns the same shape with the error message.
 9. When the child finishes, `finalAssistantText` takes its last assistant text, `unaddressedComments` checks that every listed comment `path:line` string occurs in the report, and `untracedDefinitions` checks that every listed reference `path:line` occurs in the report. Missing comments are appended under "Added comments the reviewer did not address"; missing references are appended under "Changed definitions the reviewer did not trace", grouped by definition.
 10. The child session is removed, and the report returns as the tool result. The calling model relays it to the user.
+
+When the tool is called with its `flow` input, the plugin skips diff selection and the comment and reference checks. It finds candidate entry points with `git grep -n -i -F` over up to five words of four letters or more from the request, capped at 30 `path:line` hits and excluding `node_modules` and `dist`. The same restricted child session is prompted to trace the behavior from its trigger to a result a user or another system can observe, citing `path:line` on both sides of each material handoff, reporting a handoff it cannot connect under `## Unresolved handoffs` with what it looked for instead of concluding the result works or is broken, and ending with what was not verified. The tool result opens with one verdict line derived by code from the report's `## Verified handoffs` and `## Unresolved handoffs` sections — `Trace: complete`, `Trace: partial`, or `Trace: the reviewer did not declare its handoffs`; in the last case the result also states that the trace cannot be counted as verified.
 
 ```text
 user asks for a review
@@ -83,14 +85,14 @@ Then reference that checkout by local path in the `plugins` array of the `openco
 
 The host resolves that local path relative to the configuration file; this project has not verified that resolution — check your host's plugin-loading documentation for how the path is interpreted.
 
-Open a session in that checkout and ask in natural language: "review the current changes". There is no slash command. What comes back: the report as the tool result, with excluded inputs and their reasons, the added-comment judgments, the per-reference caller statements for each changed definition, and the fallback sections if the reviewer skipped a listed comment or a listed reference. With no changes the tool answers "Nothing to review: there are no staged, unstaged, or untracked changes."
+Open a session in that checkout and ask in natural language: "review the current changes". There is no slash command. To trace a whole behavior instead, ask: "trace the 'process a job' behavior end to end" — the model calls `review_changes` with `flow` set to your description of the behavior. What comes back: the report as the tool result, with excluded inputs and their reasons, the added-comment judgments, the per-reference caller statements for each changed definition, and the fallback sections if the reviewer skipped a listed comment or a listed reference; a flow review returns the trace with its `Trace:` verdict line. With no changes the tool answers "Nothing to review: there are no staged, unstaged, or untracked changes."
 
 ## Verify
 
 - `npm run build` — compiles `src/` to `dist/`.
 - `npm test` — build plus `node --test test/`: the unit tests above; the live host test is skipped unless the model variable is set.
 - `python3 -B scripts/check.py` — the local reference boundary, the reason-tag comment gate, OpenSpec validation, and the synthetic fixture unittest.
-- `npm run test:live` with `LOCAL_REVIEWER_LIVE_MODEL=provider/model` — one end-to-end run against a real host and model; it also needs the host CLI (`opencode`) on `PATH`. This spends model calls, and one pass is one observation: it proves the boundary and delivery of that single run, nothing more.
+- `npm run test:live` with `LOCAL_REVIEWER_LIVE_MODEL=provider/model` — the diff host test and the flow host test, one end-to-end run each against a real host and model; they also need the host CLI (`opencode`) on `PATH`. This spends model calls, and one pass is one observation: it proves the boundary and delivery of that single run, nothing more.
 
 CI (the [Contributor checks workflow](.github/workflows/check.yml)) runs `npm ci`, `npm run build`, `npm test`, and the Python check on push and pull requests. It does not run the live model test: `LOCAL_REVIEWER_LIVE_MODEL` is not set there, so `npm test` skips it.
 
@@ -104,6 +106,9 @@ CI (the [Contributor checks workflow](.github/workflows/check.yml)) runs `npm ci
 - The calling model relays the report and may reword it; byte fidelity of the delivered text is not guaranteed.
 - Inputs over 1 MiB, binary files, and unreadable files are excluded with a reason, not reviewed.
 - Only uncommitted working-tree changes are reviewed; there is no staged-only or commit-range mode.
+- Flow entry points come from a keyword search: words under four letters are not searched, and the first five qualifying words of the request decide what is found.
+- The plugin can check that the flow reviewer declared its handoffs, not that each handoff was traced correctly. In observed live runs on a small model the reviewer declared them in one run and did not in another, so a flow review often ends as "the reviewer did not declare its handoffs" and is not a verified trace.
+- A trace is a reading of the source, not a test: it does not run the behavior.
 - The unaddressed-comment check matches the literal `path:line` text; a report that cites a comment without that exact string counts as unaddressed.
 - References are found by case-sensitive, word-bounded name match, so dynamic or reflected uses (a name built at runtime, a string-keyed dispatch) are invisible, and a same-named unrelated definition produces false references. Definition detection is a line-pattern approximation: definitions whose signature is outside the hunk context are missed, continuation lines of multi-line signatures are not matched, and inputs without a patch (untracked, excluded) are never scanned. The plugin checks that the report mentions a listed reference, not that the reviewer's reasoning about it is right.
 - A file deleted entirely contributes no listed definitions: a removal with no new-side position has no `path:line` to cite or check.

@@ -3,7 +3,7 @@ export interface AddedComment {
   readonly line: number;
 }
 
-const SLASH_COMMENT_EXTENSIONS = new Set([
+export const SLASH_COMMENT_EXTENSIONS = new Set([
   ".ts",
   ".tsx",
   ".js",
@@ -22,7 +22,7 @@ const SLASH_COMMENT_EXTENSIONS = new Set([
   ".scala",
 ]);
 
-const HASH_COMMENT_EXTENSIONS = new Set([".py", ".rb", ".sh", ".bash", ".yml", ".yaml", ".toml", ".tf", ".sql", ".properties"]);
+export const HASH_COMMENT_EXTENSIONS = new Set([".py", ".rb", ".sh", ".bash", ".yml", ".yaml", ".toml", ".tf", ".sql", ".properties"]);
 
 const SLASH_COMMENT_LINE = /^(?:\/\/|\/\*|\*)/;
 

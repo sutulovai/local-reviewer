@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { HASH_COMMENT_EXTENSIONS, SLASH_COMMENT_EXTENSIONS } from "./comment-lines.js";
 
 const run = promisify(execFile);
 
@@ -28,27 +29,6 @@ export interface TracedDefinition {
   readonly definition: ChangedDefinition;
   readonly references: readonly DefinitionReference[];
 }
-
-const SLASH_CODE_EXTENSIONS = new Set([
-  ".ts",
-  ".tsx",
-  ".js",
-  ".jsx",
-  ".mjs",
-  ".cjs",
-  ".java",
-  ".kt",
-  ".go",
-  ".rs",
-  ".c",
-  ".h",
-  ".cpp",
-  ".cs",
-  ".swift",
-  ".scala",
-]);
-
-const HASH_CODE_EXTENSIONS = new Set([".py", ".rb", ".sh", ".bash", ".yml", ".yaml", ".toml", ".tf", ".sql", ".properties"]);
 
 const IDENTIFIER = "[A-Za-z_$][\\w$]*";
 
@@ -80,7 +60,7 @@ function isRecognizedCode(path: string): boolean {
   const dot = name.lastIndexOf(".");
   if (dot < 0) return false;
   const extension = name.slice(dot).toLowerCase();
-  return SLASH_CODE_EXTENSIONS.has(extension) || HASH_CODE_EXTENSIONS.has(extension);
+  return SLASH_COMMENT_EXTENSIONS.has(extension) || HASH_COMMENT_EXTENSIONS.has(extension);
 }
 
 function definitionName(content: string): string | null {
@@ -139,7 +119,7 @@ export function changedDefinitionLocations(path: string, patch: string): readonl
   return [...recorded.values()];
 }
 
-function isSkippedPath(path: string): boolean {
+export function isSkippedPath(path: string): boolean {
   const segments = path.split("/");
   return segments.includes("node_modules") || segments.includes("dist");
 }

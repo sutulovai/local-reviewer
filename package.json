@@ -25,7 +25,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --test test/",
-    "test:live": "node --test test/host.test.mjs"
+    "test:live": "node --test test/host.test.mjs test/host-flow.test.mjs"
   },
   "peerDependencies": {
     "@opencode/plugin": "^2.4.1"

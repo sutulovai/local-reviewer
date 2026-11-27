@@ -1,3 +1,84 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { isSkippedPath } from "./changed-definitions.js";
+
+const run = promisify(execFile);
+
+const GIT_ENV = {
+  PATH: process.env.PATH,
+  HOME: process.env.HOME,
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_TERMINAL_PROMPT: "0",
+};
+
+export const MAX_FLOW_ENTRY_POINTS = 30;
+
+const MAX_FLOW_WORDS = 5;
+
+const MIN_FLOW_WORD_LENGTH = 4;
+
+const FLOW_WORD = /[A-Za-z0-9_]+/g;
+
+export function flowWords(request: string): readonly string[] {
+  const words: string[] = [];
+  const seen = new Set<string>();
+  for (const match of request.matchAll(FLOW_WORD)) {
+    const word = match[0];
+    if (word === undefined || word.length < MIN_FLOW_WORD_LENGTH || seen.has(word.toLowerCase())) continue;
+    seen.add(word.toLowerCase());
+    words.push(word);
+    if (words.length === MAX_FLOW_WORDS) break;
+  }
+  return words;
+}
+
+export function flowEntryPoints(request: string, grepOutput: string): readonly string[] {
+  if (flowWords(request).length === 0) return [];
+  const found: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of grepOutput.split("\n")) {
+    if (raw === "") continue;
+    const pathEnd = raw.indexOf(":");
+    if (pathEnd < 0) continue;
+    const path = raw.slice(0, pathEnd);
+    const remainder = raw.slice(pathEnd + 1);
+    const lineEnd = remainder.indexOf(":");
+    if (lineEnd < 0) continue;
+    const line = Number.parseInt(remainder.slice(0, lineEnd), 10);
+    if (!Number.isInteger(line) || line <= 0 || isSkippedPath(path)) continue;
+    const entry = `${path}:${line}`;
+    if (seen.has(entry)) continue;
+    seen.add(entry);
+    found.push(entry);
+    if (found.length === MAX_FLOW_ENTRY_POINTS) return found;
+  }
+  return found;
+}
+
+export async function findFlowEntryPoints(directory: string, request: string): Promise<readonly string[]> {
+  const words = flowWords(request);
+  if (words.length === 0) return [];
+  let stdout: string;
+  try {
+    ({ stdout } = await run(
+      "git",
+      ["--no-optional-locks", "grep", "--untracked", "-I", "-n", "-i", "-F", ...words.flatMap((word) => ["-e", word])],
+      { cwd: directory, env: GIT_ENV, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+    ));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException & { stderr?: string }).stderr === "") return [];
+    throw error;
+  }
+  return flowEntryPoints(request, stdout);
+}
+
+export function traceLine(verdict: FlowVerdict): string {
+  if (verdict === "traced") return "Trace: complete";
+  if (verdict === "partial") return "Trace: partial";
+  return "Trace: the reviewer did not declare its handoffs";
+}
+
 export const VERIFIED_HANDOFFS_HEADING = "Verified handoffs";
 
 export const UNRESOLVED_HANDOFFS_HEADING = "Unresolved handoffs";

@@ -1,6 +1,7 @@
 import { Plugin } from "@opencode/plugin";
 import { changedDefinitionLocations, definitionReferences, untracedDefinitions } from "./changed-definitions.js";
 import { addedCommentLocations, unaddressedComments } from "./comment-lines.js";
+import { findFlowEntryPoints, flowPrompt, flowVerdict, traceLine } from "./flow-review.js";
 import { GUARD_MESSAGE, reviewToolViolation } from "./review-guard.js";
 import { abortedReviewResult, delay, errorMessage, REVIEW_TIMEOUT_MS } from "./review-limits.js";
 import { reviewPrompt } from "./review-prompt.js";
@@ -21,6 +22,12 @@ function finalAssistantText(messages: readonly unknown[]): string {
     if (text !== "") return text;
   }
   return "";
+}
+
+function flowInput(input: unknown): string | undefined {
+  if (typeof input !== "object" || input === null) return undefined;
+  const flow = (input as { flow?: unknown }).flow;
+  return typeof flow === "string" && flow !== "" ? flow : undefined;
 }
 
 export default Plugin.define({
@@ -44,23 +51,65 @@ export default Plugin.define({
         name: "review_changes",
         description:
           "Review the current uncommitted changes in the repository read-only and report findings. " +
-          "Call this whenever the user asks to review the current changes, the diff, or the working tree.",
-        input: { type: "object", properties: {}, additionalProperties: false },
-        execute: async (_input: unknown, context) => {
+          "Call this whenever the user asks to review the current changes, the diff, or the working tree. " +
+          "When the user asks to review or trace a named behavior, feature, request path, or job end to end " +
+          "rather than the current changes, call it with flow set to the user's description of that behavior.",
+        input: {
+          type: "object",
+          properties: { flow: { type: "string", description: "The behavior to trace end to end, in the user's words." } },
+          additionalProperties: false,
+        },
+        execute: async (input, context) => {
+          const flow = flowInput(input);
           let child: CreatedSession | undefined;
           let inputs: readonly ReviewInput[] = [];
           try {
-            inputs = (await selectChanges(ctx.location.directory)).inputs;
-            if (inputs.length === 0) {
-              return { content: "Nothing to review: there are no staged, unstaged, or untracked changes." };
+            let prompt: string;
+            let complete: (report: string) => string;
+            if (flow === undefined) {
+              inputs = (await selectChanges(ctx.location.directory)).inputs;
+              if (inputs.length === 0) {
+                return { content: "Nothing to review: there are no staged, unstaged, or untracked changes." };
+              }
+              const commentLines = inputs.flatMap((input) =>
+                input.patch === null ? [] : addedCommentLocations(input.path, input.patch),
+              );
+              const changedDefinitions = inputs.flatMap((input) =>
+                input.patch === null ? [] : changedDefinitionLocations(input.path, input.patch),
+              );
+              const tracedDefinitions = await definitionReferences(ctx.location.directory, changedDefinitions);
+              prompt = reviewPrompt(inputs, commentLines, tracedDefinitions);
+              complete = (report) => {
+                const unaddressed = unaddressedComments(report, commentLines);
+                const untraced = untracedDefinitions(report, tracedDefinitions);
+                let content = report;
+                if (unaddressed.length > 0) {
+                  content += `\n\nAdded comments the reviewer did not address:\n${unaddressed
+                    .map((comment) => `- ${comment.path}:${comment.line}`)
+                    .join("\n")}`;
+                }
+                if (untraced.length > 0) {
+                  content += "\n\nChanged definitions the reviewer did not trace:";
+                  for (const entry of untraced) {
+                    content += `\n- ${entry.definition.name} at ${entry.definition.path}:${entry.definition.line}, reference not cited:`;
+                    for (const reference of entry.references) {
+                      content += `\n  - ${reference.path}:${reference.line}`;
+                    }
+                  }
+                }
+                return content;
+              };
+            } else {
+              const candidates = await findFlowEntryPoints(ctx.location.directory, flow);
+              prompt = flowPrompt(flow, candidates);
+              complete = (report) => {
+                const verdict = flowVerdict(report);
+                const line = traceLine(verdict);
+                return verdict === "undeclared"
+                  ? `${line}\n\n${report}\n\nThe trace cannot be counted as verified.`
+                  : `${line}\n\n${report}`;
+              };
             }
-            const commentLines = inputs.flatMap((input) =>
-              input.patch === null ? [] : addedCommentLocations(input.path, input.patch),
-            );
-            const changedDefinitions = inputs.flatMap((input) =>
-              input.patch === null ? [] : changedDefinitionLocations(input.path, input.patch),
-            );
-            const tracedDefinitions = await definitionReferences(ctx.location.directory, changedDefinitions);
             const created = await ctx.session.create({
               parentID: context.sessionID,
               title: "local-reviewer",
@@ -74,7 +123,7 @@ export default Plugin.define({
             child = created;
             guarded.add(created.id);
             const review = (async (): Promise<string> => {
-              await ctx.session.prompt({ sessionID: created.id, text: reviewPrompt(inputs, commentLines, tracedDefinitions) });
+              await ctx.session.prompt({ sessionID: created.id, text: prompt });
               await ctx.session.wait({ sessionID: created.id });
               return finalAssistantText(await ctx.session.context({ sessionID: created.id }));
             })();
@@ -90,24 +139,7 @@ export default Plugin.define({
             const text = await review;
             const report =
               text === "" ? "Review produced no report. Check that a model is configured for this location." : text;
-            const unaddressed = unaddressedComments(report, commentLines);
-            const untraced = untracedDefinitions(report, tracedDefinitions);
-            let content = report;
-            if (unaddressed.length > 0) {
-              content += `\n\nAdded comments the reviewer did not address:\n${unaddressed
-                .map((comment) => `- ${comment.path}:${comment.line}`)
-                .join("\n")}`;
-            }
-            if (untraced.length > 0) {
-              content += "\n\nChanged definitions the reviewer did not trace:";
-              for (const entry of untraced) {
-                content += `\n- ${entry.definition.name} at ${entry.definition.path}:${entry.definition.line}, reference not cited:`;
-                for (const reference of entry.references) {
-                  content += `\n  - ${reference.path}:${reference.line}`;
-                }
-              }
-            }
-            return { content };
+            return { content: complete(report) };
           } catch (error) {
             return abortedReviewResult(`Review failed: ${errorMessage(error)}`, inputs);
           } finally {

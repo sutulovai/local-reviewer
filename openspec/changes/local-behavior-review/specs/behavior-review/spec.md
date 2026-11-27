@@ -18,6 +18,24 @@ The plugin SHALL account for staged, unstaged, and non-ignored untracked changes
 - **WHEN** a changed file is excluded or cannot be inspected
 - **THEN** the report identifies the file and reason separately from reviewed files.
 
+### Requirement: Trace references of changed definitions
+The plugin SHALL extract the names of functions, types, and variables that a patch defines in recognized code files by line patterns, without a parser. It SHALL find references to each such name with a case-sensitive word-bounded search of the whole repository, including untracked files, and SHALL list the references to the reviewer as facts.
+
+#### Scenario: A reference outside the tracked change is listed
+- **WHEN** an unchanged or untracked file calls a definition the patch adds
+- **THEN** the fact list gives that caller's path and line to the reviewer.
+
+### Requirement: Judge each reference of a changed definition
+The reviewer SHALL state for each listed reference whether the change alters what that caller receives, and when it does not, name the guard or check that prevents the effect. The plugin SHALL append any listed reference that the report does not cite, with its path and line.
+
+#### Scenario: A reference outside the diff is cited
+- **WHEN** the change adds a definition and the search finds its caller in an unchanged file
+- **THEN** the reviewer states whether that caller's outcome changes and cites both sides of the handoff.
+
+#### Scenario: An uncited reference is appended
+- **WHEN** the report never cites a listed reference's `path:line`
+- **THEN** the plugin appends that reference to the report as not traced.
+
 ### Requirement: Review a whole behavior without a diff
 The plugin SHALL accept a named workflow or a source entry point. It SHALL identify the trigger and expected observable result, then trace the handoffs needed to connect them. For each material handoff it SHALL cite source evidence connecting both sides, or mark the handoff unresolved. An open file or a count of files read SHALL NOT establish that a handoff was verified.
 
