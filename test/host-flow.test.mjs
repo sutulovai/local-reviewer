@@ -165,9 +165,17 @@ test(
       assert.match(report, /queue\.py:\d+/, "the trace does not cite the entry file queue.py");
       assert.match(report, /jobs\.py:\d+/, "the trace does not cite the writer file jobs.py");
       assert.match(report, /Trace: (complete|partial)/);
+      assert.match(report, /Review: \d+ findings?, /, "the tool result has no Review summary line");
+      assert.match(report, /not verified/i, "the tool result has no not-verified section");
+      assert.equal(
+        report.includes("Shape issues the reviewer did not fix:"),
+        false,
+        `the reviewer left unfixed shape issues:\n${report}`,
+      );
       const trace = (report.match(/Trace: [^\n]+/) ?? ["missing"])[0];
+      const reviewLine = (report.match(/Review: [^\n]+/) ?? ["missing"])[0];
       const tail = report.trimEnd().slice(-240).replace(/\n/g, " | ");
-      console.log(`flow evidence: traceLine=${trace} tail=${tail}`);
+      console.log(`flow evidence: traceLine=${trace} reviewLine=${reviewLine} tail=${tail}`);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

@@ -62,6 +62,14 @@ test("prompt requires both-side citations, the two headings, no conclusion from 
   assert.ok(prompt.includes("did not verify"));
 });
 
+test("prompt asks for the not-verified heading, one numbering sequence, and short findings", () => {
+  const prompt = flowPrompt("behavior", ["src/a.ts:10"]);
+  assert.ok(prompt.includes("## Not verified"));
+  assert.ok(prompt.includes("one sequence"));
+  assert.ok(prompt.includes("one or two sentences"));
+  assert.ok(prompt.includes("one-line verdict"));
+});
+
 test("unresolvedHandoffs returns only the unresolved citations when both sections exist", () => {
   const report = [
     "## Verified handoffs",

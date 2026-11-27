@@ -1,5 +1,6 @@
 import type { TracedDefinition } from "./changed-definitions.js";
 import type { AddedComment } from "./comment-lines.js";
+import { NOT_VERIFIED_HEADING_TEXT } from "./report-shape.js";
 import type { ReviewInput } from "./review-selection.js";
 
 export const MAX_TOTAL_PATCH_CHARS = 200_000;
@@ -74,9 +75,11 @@ export function reviewPrompt(
   lines.push(
     "",
     "Report:",
-    "- Each finding with path, line, trigger (the condition that fires the defect), expected behavior, and actual behavior.",
+    "- Open with a one-line verdict.",
+    "- Number every finding in one sequence from 1 across the whole review, without restarting between groups of work.",
+    "- Each finding with path, line, trigger (the condition that fires the defect), expected behavior, and actual behavior, stated in one or two sentences.",
     "- Follow affected callers and consumers outside the diff when needed to establish impact, and cite the evidence you found.",
-    "- Separately report what you could not verify; do not present unverifiable claims as findings.",
+    `- End the report with a "## ${NOT_VERIFIED_HEADING_TEXT}" heading listing what you could not verify and why; do not present unverifiable claims as findings.`,
     "- Also report, with path and line, every comment the change adds that does not say why it exists (a workaround, an external-system constraint, an invariant, or an incident reference); phrase each such finding as a comment without a stated reason. Do not report comments that do say why.",
     "- Write no comments yourself.",
   );

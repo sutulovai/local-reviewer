@@ -14,6 +14,7 @@ import {
 } from "./flow-review.js";
 import { GUARD_MESSAGE, reviewToolViolation } from "./review-guard.js";
 import { abortedReviewResult, delay, emptyReviewResult, errorMessage, REVIEW_TIMEOUT_MS } from "./review-limits.js";
+import { composeShapedReport, shapeIssues, shapeRepairPrompt } from "./report-shape.js";
 import { reviewPrompt } from "./review-prompt.js";
 import { selectChanges } from "./review-selection.js";
 import type { ReviewInput } from "./review-selection.js";
@@ -65,6 +66,42 @@ function completeDiffReport(
   return content;
 }
 
+async function repairReply(
+  ctx: Plugin.Context,
+  sessionID: string,
+  startedAt: number,
+  prompt: string,
+): Promise<string | null> {
+  const remaining = REVIEW_TIMEOUT_MS - (Date.now() - startedAt);
+  if (remaining <= 0) return null;
+  const answer = async (text: string): Promise<string> => {
+    await ctx.session.prompt({ sessionID, text });
+    await ctx.session.wait({ sessionID });
+    return finalAssistantText(await ctx.session.context({ sessionID }));
+  };
+  const repair = answer(prompt);
+  const repairTimedOut = await Promise.race([repair.then(() => false), delay(remaining).then(() => true)]);
+  if (repairTimedOut) {
+    await ctx.session.interrupt({ sessionID }).catch(() => undefined);
+    return null;
+  }
+  const repairText = await repair;
+  return repairText === "" ? null : repairText;
+}
+
+async function shapeRepairTurn(
+  ctx: Plugin.Context,
+  sessionID: string,
+  startedAt: number,
+  report: string,
+): Promise<string> {
+  const issues = shapeIssues(report);
+  if (issues.length === 0) return report;
+  const repaired = await repairReply(ctx, sessionID, startedAt, shapeRepairPrompt());
+  if (repaired === null) return report;
+  return shapeIssues(repaired).length < issues.length ? repaired : report;
+}
+
 async function finishFlowReport(
   ctx: Plugin.Context,
   sessionID: string,
@@ -74,29 +111,17 @@ async function finishFlowReport(
   let verdictSource = report;
   let body = report;
   if (repairNeeded(flowVerdict(report), 0)) {
-    const remaining = REVIEW_TIMEOUT_MS - (Date.now() - startedAt);
-    if (remaining > 0) {
-      const answer = async (text: string): Promise<string> => {
-        await ctx.session.prompt({ sessionID, text });
-        await ctx.session.wait({ sessionID });
-        return finalAssistantText(await ctx.session.context({ sessionID }));
-      };
-      const repair = answer(flowRepairPrompt());
-      const repairTimedOut = await Promise.race([repair.then(() => false), delay(remaining).then(() => true)]);
-      if (repairTimedOut) {
-        await ctx.session.interrupt({ sessionID }).catch(() => undefined);
-      } else {
-        const repairText = await repair;
-        if (repairText !== "") {
-          verdictSource = repairText;
-          body = composeFlowReport(report, repairText);
-        }
-      }
+    const repairText = await repairReply(ctx, sessionID, startedAt, flowRepairPrompt());
+    if (repairText !== null) {
+      verdictSource = repairText;
+      body = composeFlowReport(report, repairText);
     }
   }
+  body = await shapeRepairTurn(ctx, sessionID, startedAt, body);
   const verdict = flowVerdict(verdictSource);
   const line = traceLine(verdict);
-  return verdict === "undeclared" ? `${line}\n\n${body}\n\nThe trace cannot be counted as verified.` : `${line}\n\n${body}`;
+  const shaped = composeShapedReport(body);
+  return verdict === "undeclared" ? `${line}\n\n${shaped}\n\nThe trace cannot be counted as verified.` : `${line}\n\n${shaped}`;
 }
 
 export default Plugin.define({
@@ -132,7 +157,6 @@ export default Plugin.define({
           const flow = flowInput(input);
           let child: CreatedSession | undefined;
           let inputs: readonly ReviewInput[] = [];
-          const startedAt = Date.now();
           try {
             let prompt: string;
             let commentLines: readonly AddedComment[] = [];
@@ -187,7 +211,8 @@ export default Plugin.define({
             if (flow !== undefined) {
               return { content: await finishFlowReport(ctx, created.id, startedAt, text) };
             }
-            return { content: completeDiffReport(text, commentLines, tracedDefinitions) };
+            const childReport = await shapeRepairTurn(ctx, created.id, startedAt, text);
+            return { content: composeShapedReport(completeDiffReport(childReport, commentLines, tracedDefinitions)) };
           } catch (error) {
             return abortedReviewResult(`Review failed: ${errorMessage(error)}`, inputs);
           } finally {

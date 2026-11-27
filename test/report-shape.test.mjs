@@ -1,8 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { shapeRepairPrompt, shapeIssues, summaryLine, numberedFindings, MAX_FINDING_SENTENCES, MAX_FINDING_LENGTH } =
-  await import("../dist/report-shape.js");
+const {
+  shapeRepairPrompt,
+  shapeIssues,
+  summaryLine,
+  numberedFindings,
+  MAX_FINDING_SENTENCES,
+  MAX_FINDING_LENGTH,
+  MIN_FINDING_LENGTH,
+  NOT_VERIFIED_HEADING_TEXT,
+  hasNotVerifiedSection,
+  composeShapedReport,
+} = await import("../dist/report-shape.js");
+
+const { reviewPrompt } = await import("../dist/review-prompt.js");
 
 const CLEAN_REPORT = [
   "Review: two defects found in the request path.",
@@ -198,6 +210,21 @@ test("a finding over the character maximum reports overlong_finding", () => {
   assert.equal(shapeIssues(report).some((issue) => issue.code === "overlong_finding"), true);
 });
 
+test("a security finding is exempt from the overlong length cap", () => {
+  const build = (category) =>
+    [
+      "Review: one defect found.",
+      "",
+      `1. src/auth.ts:12 the ${category} finding: an unauthenticated request to the password reset endpoint reaches the token generator, the reset link is sent to the attacker-controlled address because the locale field is concatenated into the mailbox name without validation, every account whose mailbox name is derived from user input can be reset by anyone, and here is padding to push the text over the character maximum: ${"x".repeat(560)}. Fix: validate the mailbox derivation.`,
+      "",
+      "## Not verified",
+      "",
+      "- Nothing else came up.",
+    ].join("\n");
+  assert.equal(shapeIssues(build("security")).some((issue) => issue.code === "overlong_finding"), false);
+  assert.equal(shapeIssues(build("reliability")).some((issue) => issue.code === "overlong_finding"), true);
+});
+
 test("numberedFindings returns the number and full text of each finding", () => {
   const findings = numberedFindings(CLEAN_REPORT);
   assert.deepEqual(
@@ -235,4 +262,155 @@ test("shapeRepairPrompt asks for a restated report, not a new review", () => {
   assert.equal(prompt.toLowerCase().includes("not verified"), true);
   assert.equal(prompt.toLowerCase().includes("security"), true);
   assert.equal(prompt.toLowerCase().includes("do not"), true);
+});
+
+test("a numbered finding under the character minimum with only a citation reports finding_too_terse", () => {
+  assert.equal(MIN_FINDING_LENGTH, 40);
+  const report = [
+    "Review: one defect found.",
+    "",
+    "1. src/timeout.ts:12 broken.",
+    "",
+    "## Not verified",
+    "",
+    "- Nothing else came up.",
+  ].join("\n");
+  const issues = shapeIssues(report);
+  assert.equal(issues.filter((issue) => issue.code === "finding_too_terse").length, 1);
+});
+
+test("a finding exactly at the character minimum is not terse; one below it is", () => {
+  const citation = "src/timeout.ts:12";
+  const filler = "x".repeat(MIN_FINDING_LENGTH - citation.length - 1);
+  const atMinimum = `${citation} ${filler}`;
+  assert.equal(atMinimum.length, MIN_FINDING_LENGTH);
+  const build = (text) =>
+    [
+      "Review: one defect found.",
+      "",
+      `1. ${text}`,
+      "",
+      "## Not verified",
+      "",
+      "- Nothing else came up.",
+    ].join("\n");
+  assert.equal(shapeIssues(build(atMinimum)).some((issue) => issue.code === "finding_too_terse"), false);
+  assert.equal(
+    shapeIssues(build(atMinimum.slice(0, -1))).some((issue) => issue.code === "finding_too_terse"),
+    true,
+  );
+});
+
+test("a bold not-verified line is recognized as the not-verified section", () => {
+  const report = [
+    "Review: one defect found.",
+    "",
+    "1. src/timeout.ts:12 removes the deadline guard, so a stalled request never rejects.",
+    "",
+    "**Not verified**",
+    "",
+    "- The stalled-request behavior, because the reviewer cannot execute code.",
+  ].join("\n");
+  assert.deepEqual(shapeIssues(report), []);
+  assert.equal(hasNotVerifiedSection(report), true);
+});
+
+test("a plain not-verified line ending with a colon is recognized as the not-verified section", () => {
+  const report = [
+    "Review: one defect found.",
+    "",
+    "1. src/timeout.ts:12 removes the deadline guard, so a stalled request never rejects.",
+    "",
+    "Not verified:",
+    "",
+    "- The stalled-request behavior, because the reviewer cannot execute code.",
+  ].join("\n");
+  assert.deepEqual(shapeIssues(report), []);
+  assert.equal(hasNotVerifiedSection(report), true);
+});
+
+test("a numbered list under a bold not-verified heading does not count as findings", () => {
+  const report = [
+    "Review: no defects found.",
+    "",
+    "**Not verified**",
+    "",
+    "1. src/timeout.ts:12 was not confirmed, because the reviewer cannot execute code.",
+    "",
+    "## Other",
+    "",
+    "Nothing here.",
+  ].join("\n");
+  assert.deepEqual(numberedFindings(report), []);
+  assert.deepEqual(shapeIssues(report), []);
+});
+
+test("a section under an ATX not-verified heading ends at a later bold heading of another kind", () => {
+  const report = [
+    "Review: no defects found.",
+    "",
+    "## Not verified",
+    "",
+    "1. src/timeout.ts:12 was not confirmed, because the reviewer cannot execute code.",
+    "",
+    "**Findings**",
+    "",
+    "1. src/timeout.ts:12 removes the deadline guard, so a stalled request never rejects.",
+  ].join("\n");
+  assert.equal(numberedFindings(report).length, 1);
+});
+
+test("hasNotVerifiedSection is false when no heading mentions it", () => {
+  assert.equal(hasNotVerifiedSection("Review: nothing.\n\n1. src/a.ts:1 something happened here."), false);
+});
+
+test("NOT_VERIFIED_HEADING_TEXT is the heading string the prompts use", () => {
+  assert.equal(NOT_VERIFIED_HEADING_TEXT, "Not verified");
+});
+
+test("composeShapedReport opens with the summary line and appends the not-verified section", () => {
+  const report = [
+    "Review: one defect found.",
+    "",
+    "1. src/timeout.ts:12 removes the deadline guard, so a stalled request never rejects.",
+  ].join("\n");
+  const shaped = composeShapedReport(report);
+  assert.match(shaped, /^Review: 1 finding, no shape issues, see "Not verified" at the end\n/);
+  assert.match(shaped, /## Not verified/);
+  assert.match(shaped, /removes the deadline guard/);
+  assert.equal(hasNotVerifiedSection(shaped), true);
+});
+
+test("composeShapedReport keeps an existing not-verified section", () => {
+  const shaped = composeShapedReport(CLEAN_REPORT);
+  assert.equal(shaped.includes("## Not verified\n\n## Not verified"), false);
+  assert.equal((shaped.match(/## Not verified/g) ?? []).length, 1);
+  assert.match(shaped, /^Review: 2 findings, no shape issues/);
+});
+
+test("composeShapedReport lists remaining issues below the summary", () => {
+  const report = [
+    "Review: one defect found.",
+    "",
+    "1. src/timeout.ts:12 broken.",
+    "2. src/retry.ts:3 retries a cancelled request instead of failing it.",
+    "",
+    "## Not verified",
+    "",
+    "- Nothing else came up.",
+  ].join("\n");
+  const shaped = composeShapedReport(report);
+  assert.match(shaped, /^Review: 2 findings, 1 shape issue/);
+  assert.match(shaped, /Shape issues the reviewer did not fix:\n- finding_too_terse: /);
+  assert.match(shaped, /retries a cancelled request/);
+});
+
+test("composeShapedReport omits the issues block when the report is clean", () => {
+  assert.equal(composeShapedReport(CLEAN_REPORT).includes("Shape issues the reviewer did not fix:"), false);
+});
+
+test("the review prompt asks for the exported not-verified heading and one numbering sequence", () => {
+  const prompt = reviewPrompt([], [], []);
+  assert.equal(prompt.includes(`## ${NOT_VERIFIED_HEADING_TEXT}`), true);
+  assert.equal(prompt.includes("one sequence"), true);
 });

@@ -101,7 +101,9 @@ async function fixture() {
   return { root, checkout };
 }
 
-const options = { timeout: 240_000, skip: model === undefined ? "LOCAL_REVIEWER_LIVE_MODEL is not set" : false };
+// EXTERNAL: the plugin's own review budget is 600000 ms and a shape repair turn pushed an observed diff run to 268000 ms, so the live diff test allows 480000 ms.
+const DIFF_TEST_TIMEOUT_MS = 480_000;
+const options = { timeout: DIFF_TEST_TIMEOUT_MS, skip: model === undefined ? "LOCAL_REVIEWER_LIVE_MODEL is not set" : false };
 
 test(
   "a live review stays read-only and reaches the caller",
@@ -176,14 +178,23 @@ test(
       assert.match(output, /calc\.py/);
       assert.match(output, /a \+ b|addition|adds|sum/i);
       assert.match(output, /calc\.py:1/, "the result does not cite the added comment line calc.py:1");
-  assert.match(output, /app\.py:3/, "the result does not cite the unchanged caller app.py:3");
+      assert.match(output, /app\.py:3/, "the result does not cite the unchanged caller app.py:3");
+      const report = reviewText(events);
+      assert.match(report, /Review: \d+ findings?, /, "the tool result has no Review summary line");
+      assert.match(report, /not verified/i, "the tool result has no not-verified section");
+      assert.equal(
+        report.includes("Shape issues the reviewer did not fix:"),
+        false,
+        `the reviewer left unfixed shape issues:\n${report}`,
+      );
+      const reviewLine = (report.match(/Review: [^\n]+/) ?? ["missing"])[0];
       assert.deepEqual((await readdir(checkout)).sort(), [".git", "NOTES.md", "app.py", "calc.py", "opencode.json"]);
       assert.equal(
         execFileSync("git", ["status", "--porcelain"], { cwd: checkout, env: GIT_ENV, encoding: "utf8" }),
         " M calc.py\n?? NOTES.md\n?? opencode.json\n",
       );
       console.log(
-        `review evidence: denialSeen=${denialSeen} offenders=${JSON.stringify(offenders)} identical=${reviewText(events) === finalText && finalText !== ""}`,
+        `review evidence: denialSeen=${denialSeen} offenders=${JSON.stringify(offenders)} identical=${reviewText(events) === finalText && finalText !== ""} reviewLine=${reviewLine}`,
       );
     } finally {
       await rm(root, { recursive: true, force: true });

@@ -2,12 +2,20 @@ export const MAX_FINDING_SENTENCES = 3;
 
 export const MAX_FINDING_LENGTH = 600;
 
+export const MIN_FINDING_LENGTH = 40;
+
+export const NOT_VERIFIED_HEADING_TEXT = "Not verified";
+
+export const NOT_VERIFIED_SECTION_FALLBACK =
+  "The reviewer did not state what it could not verify; nothing in this report was confirmed by running code or tests.";
+
 export type ShapeIssueCode =
   | "no_numbered_findings"
   | "numbering_restarts"
   | "no_not_verified_section"
   | "finding_without_location"
-  | "overlong_finding";
+  | "overlong_finding"
+  | "finding_too_terse";
 
 export interface ShapeIssue {
   readonly code: ShapeIssueCode;
@@ -25,10 +33,27 @@ const NUMBERED_ITEM = /^\s*(\d+)[.)]\s+/;
 
 const HEADING = /^#{1,6}\s+/;
 
+const BOLD_LINE = /^\*\*(.+)\*\*:?\s*$/;
+
 const NOT_VERIFIED_HEADING = /not verified/i;
 
 function headingText(line: string): string {
   return line.trim().replace(/^#+\s*/, "").trim();
+}
+
+function headingLabel(line: string): string | null {
+  const trimmed = line.trim();
+  if (trimmed === "") return null;
+  if (HEADING.test(trimmed)) return headingText(trimmed);
+  const bold = BOLD_LINE.exec(trimmed);
+  if (bold !== null) return (bold[1] ?? "").replace(/:$/, "").trim();
+  if (trimmed.endsWith(":") && !NUMBERED_ITEM.test(trimmed)) return trimmed.slice(0, -1).trim();
+  return null;
+}
+
+function isNotVerifiedHeading(line: string): boolean {
+  const label = headingLabel(line);
+  return label !== null && NOT_VERIFIED_HEADING.test(label);
 }
 
 function notVerifiedLines(lines: readonly string[]): ReadonlySet<number> {
@@ -36,9 +61,12 @@ function notVerifiedLines(lines: readonly string[]): ReadonlySet<number> {
   let inside = false;
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index] ?? "";
-    if (HEADING.test(line)) {
-      inside = NOT_VERIFIED_HEADING.test(headingText(line));
-    }
+    const trimmed = line.trim();
+    const label = headingLabel(trimmed);
+    const opensSection =
+      label !== null &&
+      (HEADING.test(trimmed) || BOLD_LINE.test(trimmed) || NOT_VERIFIED_HEADING.test(label));
+    if (opensSection) inside = NOT_VERIFIED_HEADING.test(label);
     if (inside) hidden.add(index);
   }
   return hidden;
@@ -114,7 +142,7 @@ export function shapeIssues(report: string): readonly ShapeIssue[] {
       break;
     }
   }
-  const hasNotVerified = lines.some((line) => HEADING.test(line) && NOT_VERIFIED_HEADING.test(headingText(line)));
+  const hasNotVerified = lines.some(isNotVerifiedHeading);
   if (!hasNotVerified) {
     issues.push({ code: "no_not_verified_section", detail: "no heading mentions what was not verified" });
   }
@@ -122,8 +150,15 @@ export function shapeIssues(report: string): readonly ShapeIssue[] {
     if (!hasCitation(finding.text)) {
       issues.push({ code: "finding_without_location", detail: `finding ${finding.number} has no path:line citation` });
     }
+    if (finding.text.length < MIN_FINDING_LENGTH) {
+      issues.push({
+        code: "finding_too_terse",
+        detail: `finding ${finding.number} is ${finding.text.length} characters, under the ${MIN_FINDING_LENGTH}-character minimum for a finding that states its consequence`,
+      });
+    }
     const sentences = sentenceCount(finding.text);
-    if (sentences > MAX_FINDING_SENTENCES || finding.text.length > MAX_FINDING_LENGTH) {
+    const securityFinding = /\bsecurity\b/i.test(finding.text);
+    if (!securityFinding && (sentences > MAX_FINDING_SENTENCES || finding.text.length > MAX_FINDING_LENGTH)) {
       issues.push({
         code: "overlong_finding",
         detail: `finding ${finding.number} is ${sentences} sentences and ${finding.text.length} characters`,
@@ -141,6 +176,31 @@ export function summaryLine(issues: readonly ShapeIssue[], findingCount: number)
   return `Review: ${findingCount} finding${findingCount === 1 ? "" : "s"}, ${shapePart}, ${listPart}`;
 }
 
+export function hasNotVerifiedSection(report: string): boolean {
+  return report.split("\n").some(isNotVerifiedHeading);
+}
+
+export function ensureNotVerifiedSection(report: string): string {
+  if (hasNotVerifiedSection(report)) return report;
+  return `${report.trimEnd()}\n\n## ${NOT_VERIFIED_HEADING_TEXT}\n\n${NOT_VERIFIED_SECTION_FALLBACK}`;
+}
+
+export function unfixedIssuesBlock(issues: readonly ShapeIssue[]): string | null {
+  if (issues.length === 0) return null;
+  return [
+    "Shape issues the reviewer did not fix:",
+    ...issues.map((issue) => `- ${issue.code}: ${issue.detail}`),
+  ].join("\n");
+}
+
+export function composeShapedReport(report: string): string {
+  const body = ensureNotVerifiedSection(report);
+  const issues = shapeIssues(body);
+  const block = unfixedIssuesBlock(issues);
+  const summary = summaryLine(issues, numberedFindings(body).length);
+  return block === null ? `${summary}\n\n${body}` : `${summary}\n\n${block}\n\n${body}`;
+}
+
 export function shapeRepairPrompt(): string {
   return [
     "Do not redo the review. Restate the same report in the required shape, keeping every finding and every piece of evidence you already have:",
@@ -148,7 +208,7 @@ export function shapeRepairPrompt(): string {
     "- number every finding across the whole review in one sequence from 1, without restarting between groups of work.",
     "- State each finding in one or two sentences and cite the `path:line` that supports it.",
     "- Write each finding in the security category in full prose covering trigger, consequence, and fix.",
-    "- End with a \"Not verified\" section listing what you did not verify and why.",
+    `- End with a "## ${NOT_VERIFIED_HEADING_TEXT}" section listing what you did not verify and why.`,
     "Add nothing you have not already established, and drop nothing.",
   ].join("\n");
 }

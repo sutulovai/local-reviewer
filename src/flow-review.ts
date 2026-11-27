@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { isSkippedPath } from "./changed-definitions.js";
+import { NOT_VERIFIED_HEADING_TEXT } from "./report-shape.js";
 
 const run = promisify(execFile);
 
@@ -106,10 +107,12 @@ export function flowPrompt(request: string, candidates: readonly string[]): stri
     `For each material handoff, cite the path:line on both sides that connects them.`,
     `List each handoff you verified under a "## ${VERIFIED_HANDOFFS_HEADING}" heading.`,
     `If you cannot connect a handoff, report it under a "## ${UNRESOLVED_HANDOFFS_HEADING}" heading with what you looked for, and do not conclude the result works or is broken from it.`,
-    "End the report with what you did not verify and why.",
+    `End the report with a "## ${NOT_VERIFIED_HEADING_TEXT}" heading listing what you did not verify and why.`,
     "",
     "Report:",
-    "- Each finding with path, line, trigger (the condition that fires the defect), expected behavior, and actual behavior.",
+    "- Open with a one-line verdict.",
+    "- Number every finding in one sequence from 1 across the whole review, without restarting between groups of work.",
+    "- Each finding with path, line, trigger (the condition that fires the defect), expected behavior, and actual behavior, stated in one or two sentences.",
     "- Write no comments yourself.",
   );
   return lines.join("\n");
