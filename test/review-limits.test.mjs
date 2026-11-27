@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { abortedReviewResult, patchesOverBudget, MAX_TOTAL_PATCH_CHARS } = await import("../dist/index.js");
+const { abortedReviewResult } = await import("../dist/review-limits.js");
+const { patchesOverBudget, MAX_TOTAL_PATCH_CHARS } = await import("../dist/review-prompt.js");
 
 function input(path, patch) {
   return { path, status: "unstaged", patch, content: null, excluded: null };

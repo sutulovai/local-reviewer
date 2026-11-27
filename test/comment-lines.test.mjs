@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { addedCommentLocations } = await import("../dist/index.js");
+const { addedCommentLocations } = await import("../dist/comment-lines.js");
 
 test("collects added comment lines and skips added code", () => {
   const patch = [

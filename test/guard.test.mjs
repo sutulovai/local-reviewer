@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { reviewToolViolation } = await import("../dist/index.js");
+const { reviewToolViolation } = await import("../dist/review-guard.js");
 
 test("a review session allows only the read tools", () => {
   for (const tool of ["read", "glob", "grep"]) {
