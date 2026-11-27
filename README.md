@@ -139,6 +139,9 @@ CI (the [Contributor checks workflow](.github/workflows/check.yml)) runs `npm ci
 - A file deleted entirely contributes no listed definitions: a removal with no new-side position has no `path:line` to cite or check.
 - The shell guard blocks shell commands for every session while any review runs.
 - Up to three batch sessions run at once, so a model gateway that rejects concurrent requests fails some batches; set `LOCAL_REVIEWER_BATCH_CONCURRENCY=1` to run the batches one after another. Batches that still fail are reported as not reviewed.
+- The plugin restricts the reviewer's tools, not its text: in one of two trial runs the report quoted a credential stored in a changed file.
+- A commit made while a review runs is not detected; the result describes the inputs selected at the start and does not say the tree changed.
+- Detection is not repeatable on a small model: five identical runs on one faulty diff gave 4, 4, 1, 1 and 0 findings.
 - The reviewer reads only; anything needing execution or network access must appear in the report as not verified.
 - Shape checks are textual: they cannot judge whether a finding is true, only whether the report states it in the required shape.
 - Security findings are exempt from the three-sentence and 600-character caps, so a rambling security finding passes the shape check; non-security findings over the caps are listed as `overlong_finding`.
