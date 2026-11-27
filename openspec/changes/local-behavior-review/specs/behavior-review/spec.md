@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Review a local checkout
-The plugin SHALL review source without modifying the reviewed worktree or requiring OCR, LMRU packages, an SCM account, or a separately deployed review service. It MAY use the host's configured model.
+The plugin SHALL review source without modifying the reviewed worktree or requiring another review tool, an SCM account, or a separately deployed review service. It MAY use the host's configured model.
 
 #### Scenario: Local-only repository
 - **WHEN** a developer requests a review in a Git checkout with no remote configured
@@ -39,7 +39,64 @@ Each reported defect SHALL identify a triggering condition, expected and actual 
 ### Requirement: Evaluate detection on paired revisions
 Evaluation SHALL use the same neutral review request on a faulty revision and its corrected counterpart. The acceptance record SHALL report whether the defect was found before the fix, whether it was incorrectly repeated after the fix, and which paths remained unresolved.
 
-#### Scenario: Lingadingo audio review
-- **WHEN** evaluating the historical wrong-voice incident with the request “Review how lesson audio is generated and served”
-- **THEN** the faulty result passes only if it explains the actual wrong-voice outcome with source evidence; a generic warning about caching does not count
-- **AND** the corrected result passes only if it no longer attributes the repaired defect to that code. Any risk from previously persisted audio is assessed separately.
+#### Scenario: Localized document download
+- **WHEN** reviewing two isolated revisions with the same request to trace a localized document download
+- **THEN** the faulty result passes only if it explains, with source evidence, why a second locale receives the first locale's content
+- **AND** the corrected result passes only if it does not attribute that repaired defect to the corrected code.
+
+### Requirement: Report unexplained comments added by a diff
+When reviewing a diff, the reviewer SHALL report each comment the change adds that does not name why the comment exists, as a finding with its path and line. The reviewer SHALL NOT report added comments that name a workaround, an external-system constraint, an invariant, or an incident.
+
+#### Scenario: An added untagged comment is reported
+- **WHEN** a patch adds a comment line that gives no reason for the comment to exist
+- **THEN** the reviewer reports a finding citing that comment's path and line.
+
+#### Scenario: An added comment names an invariant
+- **WHEN** a patch adds a comment stating an invariant the code must not break
+- **THEN** the reviewer does not report that comment as a finding.
+
+### Requirement: Search the whole tree before reporting unused code
+Before reporting code as unused or dead, the reviewer SHALL search the whole repository for references, including tests, fixtures, configuration, and string or dynamic references.
+
+#### Scenario: A configuration reference keeps the code alive
+- **WHEN** a function has no direct call but is referenced by name in a configuration file
+- **THEN** the reviewer does not report that function as dead code.
+
+### Requirement: Do not report a documented limitation as a defect
+A comment counts as a documented limitation only when it names both a known limit of the code and the condition under which the code must be revisited. When a change contains such a comment, the reviewer SHALL NOT report the named limit as a defect. When the reviewer can show that the revisit condition is already met in this repository, it SHALL report that as a finding.
+
+#### Scenario: A limit below its revisit condition
+- **WHEN** a change adds a comment naming a limit and a load threshold that no caller in the repository reaches
+- **THEN** the reviewer does not report the limit as a defect.
+
+#### Scenario: A caller meets the revisit condition
+- **WHEN** a change adds a comment naming a limit and a load threshold, and a caller in the repository exceeds that threshold
+- **THEN** the reviewer reports one finding citing that caller.
+
+### Requirement: Shape of the report
+The report SHALL open with a one-line verdict, SHALL number every finding across the whole review in one sequence without restarting between groups of work, and SHALL end with a list of what was not verified and why. Each finding SHALL be stated in one or two sentences with `path:line`. A finding in the security category SHALL be written in full prose covering trigger, consequence, and fix.
+
+#### Scenario: Two groups of work in one review
+- **WHEN** a review covers two groups of work
+- **THEN** findings are numbered 1..N in one sequence without restarting, and the report ends with the list of unresolved evidence.
+
+### Requirement: Verify only by reading
+The reviewer SHALL establish findings only from reading the repository. It SHALL NOT run code or tests, and SHALL NOT make network calls. Anything it cannot establish by reading SHALL be listed as not verified rather than reported as confirmed.
+
+#### Scenario: A suspicion needs a test run
+- **WHEN** a suspected defect can only be confirmed by running a test
+- **THEN** the reviewer lists it in the not-verified list instead of reporting it as a confirmed defect.
+
+### Requirement: Make read failures actionable
+When the reviewer cannot read something it needs, the report SHALL state what it looked for and what it found instead, so the developer does not have to guess.
+
+#### Scenario: A consumer is sought under a wrong directory name
+- **WHEN** the reviewer looks for a consumer under a directory name that does not exist
+- **THEN** the report names both the attempted path and the directory that does exist.
+
+### Requirement: Compare evaluation runs under identical loading
+When two reviewer configurations or two revisions are compared, each run SHALL load the same instruction files, skills, plugins, and tools, and the acceptance record SHALL list what each run could load.
+
+#### Scenario: One run loaded an instruction file the other did not
+- **WHEN** one compared run loaded an instruction file that the other run did not load
+- **THEN** the acceptance record reports the runs as not comparable.

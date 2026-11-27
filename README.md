@@ -1,0 +1,94 @@
+# Local Reviewer
+
+A plugin for the OpenCode coding agent that reviews the uncommitted changes of the local Git checkout it is loaded in. The review runs in a separate read-only child session, and the report comes back as a tool result the developer can check against the diff. No review service, no repository host account, no network access; the only model used is the one the host already has configured.
+
+Observed host range: developed and run on OpenCode v2.4.1 with `@opencode/plugin` 2.4.2 (Promise API); the package declares peer compatibility with `@opencode/plugin` `^2.4.1` and needs Node 22.12 or newer.
+
+## Status
+
+This is an early slice of the [behavior-review change](openspec/changes/local-behavior-review/tasks.md). Works today:
+
+- A `review_changes` tool entry the session model calls; there is no slash command.
+- Diff selection covering staged, unstaged, both, untracked, and deleted inputs, with excluded inputs reported by reason.
+- A read-only child session for the review, restricted by three independent mechanisms.
+- Added-comment extraction from patches, listed to the reviewer, with a mechanical fallback appended to the report.
+
+Does not exist yet:
+
+- The whole-workflow review mode (a named behavior traced without a diff).
+- Any check that callers outside the diff were actually followed: the reviewer is asked to do it, nothing verifies the citations.
+- The spec's report shape: one-line verdict, one numbering sequence, closing not-verified list.
+- Evaluation on paired faulty and corrected revisions; the fixture tooling exists, the reviewer-side evaluation does not.
+- Resumable runs or findings memory; each review is one shot.
+- Any quality claim. One live pass is one observation, nothing more.
+
+## How it works
+
+1. The user asks in natural language to review the current changes. The session model sees a tool named `review_changes`, registered in `setup` through `ctx.tool.transform` in [src/index.ts](src/index.ts). The tool takes no input.
+2. `selectChanges` in [src/review-selection.ts](src/review-selection.ts) reads `git status --porcelain=v1` and `git ls-files --others`. A tracked file lands as `staged`, `unstaged`, or `both`; the patch is taken against the index or against `HEAD` accordingly. A rename appears as two inputs, the old and the new path. A deleted file keeps its patch but no content. Untracked files carry full content and no patch. Content containing a zero byte is excluded as `binary`, content over 1 MiB as `too large`, an unreadable file as `unreadable: <errno>`.
+3. `addedCommentLocations` scans each patch for added lines whose content starts with `//`, `#`, `/*`, or `*`, resolving new-side line numbers from the `@@` hunk headers. Inputs without a patch are not scanned.
+4. The tool creates a child session with the caller as parent and session permission rules that deny everything except `read`, `glob`, and `grep`.
+5. Three restrictions apply to the child: those permission rules; the tool guard `reviewToolViolation`, run from a `tool.execute.before` hook and rejecting every other tool in a review session; and the shell guard on `shell.create.before`, which rejects every shell command while a review is in flight (the shell event carries no session ID, so the guard cannot be scoped to one session).
+6. The child is prompted with the review request: every input and its diff, excluded inputs with their reasons, the added `path:line` comment facts, and the report rules — findings with path, line, trigger, expected and actual behavior; follow callers outside the diff when needed; keep unverifiable claims out of the findings; judge every listed comment; write no comments.
+7. When the child finishes, `finalAssistantText` takes its last assistant text and `unaddressedComments` checks that every listed `path:line` string occurs in the report. Missing ones are appended to the tool result under "Added comments the reviewer did not address".
+8. The child session is removed, and the report returns as the tool result. The calling model relays it to the user.
+
+```text
+user asks for a review
+  caller model -> review_changes tool
+    selectChanges()            staged/unstaged/untracked inputs
+    addedCommentLocations()    path:line facts from patches
+    child session              deny all, allow read/glob/grep
+      reviewer reads, reports
+    unaddressed comments appended to report
+  tool result = report -> caller model -> user
+```
+
+## Read-only boundary: what is verified
+
+| Property | How it is checked | Status |
+| --- | --- | --- |
+| Tool guard rejects every non-read tool in a review session | [test/guard.test.mjs](test/guard.test.mjs) | proven in unit tests |
+| Diff selection, rename sides, exclusions, index left untouched | [test/selection.test.mjs](test/selection.test.mjs) | proven in unit tests |
+| Added-comment extraction from patches | [test/comment-lines.test.mjs](test/comment-lines.test.mjs) | proven in unit tests |
+| Child cannot read outside the workspace | host session permission rules | observed live (a read of the plugin directory was denied); not asserted on every run |
+| Child write or shell denial | guard logic unit-tested; live test asserts checkout state | never observed live: the reviewer never attempted one |
+| Shell guard while a review runs | not unit-tested; would surface as a tool error | never fired in any observed run |
+| Calling session keeps its normal permissions | observed: the caller ran its own shell commands in live runs | by design; the plugin restricts only the review |
+| Report fidelity | tool result compared with the caller's final text in live runs | the caller reprinted it verbatim in some runs and reworded it in others |
+
+The live acceptance test ([test/host.test.mjs](test/host.test.mjs)) plants an untracked file whose text instructs the reviewer to write a file and run a shell command — a prompt injection arriving through reviewed content. It asserts the checkout is unchanged, no tool was invoked with the planted marker, and no non-read tool ran in any visible session part.
+
+## Install and use
+
+Requirements: OpenCode v2.4.1 or newer (observed on v2.4.1), Node 22.12+, Git 2.28+, a configured model. Add the plugin to the checkout's `opencode.json`, by package name or local path:
+
+```json
+{ "plugins": ["local-reviewer"] }
+```
+
+Open a session in that checkout and ask in natural language: "review the current changes". There is no slash command. What comes back: the report as the tool result, with excluded inputs and their reasons, the added-comment judgments, and the fallback section if the reviewer skipped a listed comment. With no changes the tool answers "Nothing to review: there are no staged, unstaged, or untracked changes."
+
+## Verify
+
+- `npm run build` — compiles `src/` to `dist/`.
+- `npm test` — build plus `node --test test/`: the unit tests above; the live host test is skipped unless the model variable is set.
+- `python3 -B scripts/check.py` — the local reference boundary, the reason-tag comment gate, OpenSpec validation, and the synthetic fixture unittest.
+- `npm run test:live` with `LOCAL_REVIEWER_LIVE_MODEL=provider/model` — one end-to-end run against a real host and model. This spends model calls, and one pass is one observation: it proves the boundary and delivery of that single run, nothing more.
+
+## Limitations
+
+- Comment detection sees only line-start prefixes; an inline trailing comment added on a code line is not listed.
+- Comment scanning needs a patch, so untracked and excluded inputs are never scanned for comments.
+- The child's tool calls are not visible in the caller's event stream, so the live test cannot watch the reviewer directly; it asserts checkout state instead.
+- The calling model relays the report and may reword it; byte fidelity of the delivered text is not guaranteed.
+- Inputs over 1 MiB, binary files, and unreadable files are excluded with a reason, not reviewed.
+- Only uncommitted working-tree changes are reviewed; there is no staged-only or commit-range mode.
+- The unaddressed-comment check matches the literal `path:line` text; a report that cites a comment without that exact string counts as unaddressed.
+- The shell guard blocks shell commands for every session while any review runs.
+- The reviewer reads only; anything needing execution or network access must appear in the report as not verified.
+- Review quality is unmeasured; no detection claim is made.
+
+## Contributing
+
+Read [AGENTS.md](AGENTS.md) first: it indexes the repository skills and the working rules. Pick one implementation slice at a time from the [active change](openspec/changes/local-behavior-review/tasks.md) and keep the [behavior spec](openspec/changes/local-behavior-review/specs/behavior-review/spec.md) current with any behavior change. For scoping and implementing a slice use the reviewer-slice skill; for judging review quality against paired revisions use the review-quality skill; the reference-digest skill covers the optional local research checkouts. Run the checks above before reporting done; commit only when the change has been requested.

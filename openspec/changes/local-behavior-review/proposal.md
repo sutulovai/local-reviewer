@@ -1,6 +1,6 @@
 ## Why
 
-A list of reviewed files cannot tell a developer whether a request reached the right consumer or produced the right stored result. Lingadingo's snapshot runner already asks reviewers to follow handoffs, but its report validator accepts flow reviews without a trace. The local plugin should make these gaps visible and help developers find defects that span files.
+A file checklist cannot tell a developer whether a request reached the right consumer or produced the right stored result. A reviewer should show the handoffs it verified and where the evidence ends.
 
 ## What Changes
 
@@ -15,4 +15,4 @@ A list of reviewed files cannot tell a developer whether a request reached the r
 
 ## Impact
 
-Standalone plugin requirements. OCR and the LMRU repositories are references only. This proposal does not select an implementation language, storage engine, model, or worker strategy.
+The plugin must work from a public checkout without another review tool or service. This proposal does not select an implementation language, storage engine, model, or worker strategy.

@@ -1,12 +1,38 @@
 # Agent instructions for local-reviewer
 
-This local plugin reviews the current Git diff or traces a named workflow through the checkout. It must work without a separately deployed review service.
+This project is specifying a local plugin for diff and whole-flow reviews. Start with the [slice list](openspec/changes/local-behavior-review/tasks.md) while that proposal is active.
+
+## Choose a workflow
+
+| Assignment | Read first |
+|---|---|
+| Scope, delegate, or implement one behavior | [reviewer-slice](.agents/skills/reviewer-slice/SKILL.md) |
+| Compare reviewer output, tune a prompt, or add a quality case | [review-quality](.agents/skills/review-quality/SKILL.md) |
+| Update the local reference checkouts and judge what to borrow | [reference-digest](.agents/skills/reference-digest/SKILL.md) |
+
+These instructions also work by opening the linked files directly. The coordinator owns integration and verifies worker receipts. Ask the operator before spending model credits. Use `main` as the working branch; commit or push only when requested.
 
 ## Specs and verification
 
 - Start with `openspec list` to find active proposals. Read the applicable requirements under `openspec/specs/` and any active change under `openspec/changes/` before changing behavior.
 - Update the spec alongside a behavior change and run `openspec validate --all --strict`.
 - Judge review quality against faulty and corrected revisions using the same neutral request. File counts alone do not establish that the reviewer followed a handoff or found a defect.
+- From the project root run `python3 -B scripts/check.py`; prerequisites are in the [README](README.md).
+
+## Git identity
+
+- This is a personal repository: commits use `Artem Sutulov <sutulovartems@gmail.com>`, set as the repo-local `git config`. Run `git var GIT_AUTHOR_IDENT` before the first commit of a session and stop if the address differs.
+
+## Comments are not allowed by default
+
+- A comment is permitted only when it names why it exists with one of these tags: `WORKAROUND:`, `EXTERNAL:`, `INVARIANT:`, `INCIDENT:`. Test files may also use the labels `# given`, `# when`, `# then`, and the same with `//`.
+- `python3 -B scripts/check.py` rejects any other comment line as `path:line: comment without a reason tag`.
+- If code seems to need a clarifying comment, fix the code instead: rename, split, or restructure it.
+
+## Borrowed material carries no foreign names
+
+- When you take a technique, prompt, or structure from another project, restate it in this project's terms. Do not carry over its command names, tool names, file names, product names, or incident references.
+- Before finishing, search the files you touched for identifiers that this repository never defined. A name that resolves to nothing here is a leftover.
 
 ## Local development references
 
