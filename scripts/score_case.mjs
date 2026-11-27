@@ -24,10 +24,20 @@ const pass = revision === "faulty"
   : !claimsDefect;
 const findings = report.match(/Review: (\d+) finding/);
 const trace = report.match(/Trace: [^\n]+/);
+const blockStart = report.indexOf("Shape issues the reviewer did not fix:");
+let shapeIssueCodes = [];
+if (blockStart !== -1) {
+  for (const line of report.slice(blockStart).split("\n").slice(1)) {
+    const code = /^- ([a-z_]+):/.exec(line);
+    if (code === null) break;
+    shapeIssueCodes.push(code[1]);
+  }
+}
 console.log(JSON.stringify({
   revision,
   pass,
   evidence: { cacheModule, cacheKey, crossLocale },
-  findings: findings === null ? null : Number.parseInt(findings[1], 10),
+  findingCount: findings === null ? null : Number.parseInt(findings[1], 10),
+  shapeIssueCodes,
   trace: trace === null ? null : trace[0],
 }));

@@ -81,7 +81,7 @@ try {
   });
   await writeFile(
     path.join(checkout, "opencode.json"),
-    JSON.stringify({ model, plugins: [pluginRoot] }),
+    JSON.stringify({ plugins: [pluginRoot] }),
   );
   const entries = (await readdir(checkout)).sort();
   const expected = [".git", "cache.py", "export.py", "opencode.json"];
@@ -116,8 +116,10 @@ try {
     : reviewStart;
   const timedOut = durationMs >= RUN_TIMEOUT_MS - 1000;
   const trace = text.match(/Trace: [^\n]+/);
+  const reviewedBy = text.match(/Reviewed by [^\n]+/);
   console.error(`duration_ms=${durationMs} exit=${result.code} timedOut=${timedOut}`);
   console.error(`trace=${trace === null ? "missing" : trace[0]}`);
+  console.error(`reviewer_model=${reviewedBy === null ? "unrecorded" : reviewedBy[0].replace(/^Reviewed by (.*) in a read-only session\.$/, "$1")}`);
   if (text === "" || from === -1) {
     console.error(result.stderr.slice(0, 2000));
     console.error("stdout head:", result.stdout.slice(0, 2000));

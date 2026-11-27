@@ -15,7 +15,7 @@ The first implementation registered a command. On the observed host (v2.4.1), `o
 
 A prompt hook was rejected because the host documents it as unsafe for long or non-idempotent work.
 
-The tool entry works from any client and is covered by the live test. Accepted cost: the calling model relays the report and may reword it (observed both verbatim and reworded). Open: whether a later host routes commands from `run`; not relied upon.
+The tool entry works from any client and is covered by the live test. Accepted cost: the calling model relays the report and may reword it (observed both verbatim and reworded), and the calling session is not restricted, so it can start reviewing on its own instead of calling the tool. Measured on the small evaluation model (`zai-coding-plan/glm-5.3-flash`, same request text): before the tool description forbade self-review, 4 of 6 host runs completed the `review_changes` call — the other two spent their whole budget reading and globbing the checkout (one live flow run, one paired run). After rewriting the description to make the tool mandatory, exclusive, and fail-reporting, 6 of 6 host runs completed the call (4 paired runs + 2 live tests). Open: whether a later host routes commands from `run`; not relied upon.
 
 ### The review runs in a child session restricted three ways
 
@@ -35,13 +35,19 @@ A path with staged and unstaged edits becomes one entry diffed against `HEAD` wi
 
 A one-shot review keeps progress in memory. Resumable and parallel runs will use an existing local Redis endpoint, optional, never installed or started by the plugin; a lease expires on worker death while completed findings are kept, a late worker's write is rejected, and resume is allowed only when the reviewed source is unchanged, including unchanged files that supplied evidence. No storage exists in this change.
 
+### The review child session inherits the calling session's model
+
+`src/index.ts` reads the calling session (`ctx.session.get`) and passes its `model` reference to `ctx.session.create`. Reason: without it the child ran on the host default model; in the paired evaluation that default hit a quota limit and the review died, every earlier live observation of duration and output was made on an unknown model, and cost could not be controlled by the user's model choice.
+
+Evidence: the installed SDK types (`@opencode/client` promise API) expose the caller's effective model as `SessionInfo.model?: ModelRef` with `ModelRef = { id: string; providerID: ProviderID; variant?: string }`, and accept it verbatim as `SessionCreateInput.model?: { id: string; providerID: string; variant?: string } | null`. When the caller has no model, the reference is `undefined`, the child is created without one, and the returned line states that the host default model was used and is not recorded. Live diff and flow runs on 2026-11-27 with the caller on `zai-coding-plan/glm-5.3-flash` returned `Reviewed by zai-coding-plan/glm-5.3-flash in a read-only session.`
+
 ### Quality is judged on paired revisions
 
 The reviewer is evaluated with the same neutral request on a faulty and a corrected revision; both runs must load the same instructions, skills, plugins and tools; the checker is validated against a known-good and a known-bad result first. A file count is not evidence that a handoff was followed or a defect found.
 
 ## Risks / Trade-offs
 
-- Review quality is unmeasured; one live pass is one observation. The first paired runs (2026-11-27, glm-5.3-flash) found the cache-key defect on both faulty runs and repeated it on neither fixed run, but produced 3-9 findings on the nine-line fixture, so finding counts carry heavy noise and must not be read as quality. The child review session does not inherit the CLI `--model`; the evaluation runner pins the model in the reviewed checkout's configuration or the child falls back to the host's free models.
+- Review quality is unmeasured; one live pass is one observation. The first paired runs (2026-11-27, glm-5.3-flash) found the cache-key defect on both faulty runs and repeated it on neither fixed run, but produced 3-9 findings on the nine-line fixture, so finding counts carry heavy noise and must not be read as quality. Those runs predate model inheritance: the child ran on the host default model, which is not recorded per run. The runner now passes the model with `--model` only, and the child inherits the calling session's model.
 - Comment detection sees line-start comments in patches only.
 - The caller model relays the report.
 

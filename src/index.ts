@@ -17,6 +17,7 @@ import { abortedReviewResult, delay, emptyReviewResult, errorMessage, REVIEW_TIM
 import { composeShapedReport, shapeIssues, shapeRepairPrompt } from "./report-shape.js";
 import { reviewPrompt } from "./review-prompt.js";
 import { selectChanges } from "./review-selection.js";
+import { childSessionModel, reviewedByLine } from "./review-session.js";
 import type { ReviewInput } from "./review-selection.js";
 
 type CreatedSession = Awaited<ReturnType<Plugin.Context["session"]["create"]>>;
@@ -97,7 +98,7 @@ async function shapeRepairTurn(
 ): Promise<string> {
   const issues = shapeIssues(report);
   if (issues.length === 0) return report;
-  const repaired = await repairReply(ctx, sessionID, startedAt, shapeRepairPrompt());
+  const repaired = await repairReply(ctx, sessionID, startedAt, shapeRepairPrompt(issues));
   if (repaired === null) return report;
   return shapeIssues(repaired).length < issues.length ? repaired : report;
 }
@@ -144,10 +145,13 @@ export default Plugin.define({
       editor.add({
         name: "review_changes",
         description:
-          "Review the current uncommitted changes in the repository read-only and report findings. " +
-          "Call this whenever the user asks to review the current changes, the diff, or the working tree. " +
+          "Review the current uncommitted changes in the repository, or trace a named behavior, in a restricted read-only child session. " +
+          "Any request to review, check, or trace code in this repository MUST go through this tool: " +
+          "do not read, grep, or glob the repository to review it yourself; this tool is the only way to get the restricted review. " +
+          "Call it whenever the user asks to review the current changes, the diff, or the working tree. " +
           "When the user asks to review or trace a named behavior, feature, request path, or job end to end " +
-          "rather than the current changes, call it with flow set to the user's description of that behavior.",
+          "rather than the current changes, call it with flow set to the user's description of that behavior. " +
+          "If the tool fails, report the failure to the user; do not retry the review by hand.",
         input: {
           type: "object",
           properties: { flow: { type: "string", description: "The behavior to trace end to end, in the user's words." } },
@@ -178,9 +182,12 @@ export default Plugin.define({
               const candidates = await findFlowEntryPoints(ctx.location.directory, flow);
               prompt = flowPrompt(flow, candidates);
             }
+            const caller = await ctx.session.get({ sessionID: context.sessionID });
+            const callerModel = childSessionModel(caller);
             const created = await ctx.session.create({
               parentID: context.sessionID,
               title: "local-reviewer",
+              model: callerModel,
               permissions: [
                 { action: "*", resource: "*", effect: "deny" },
                 { action: "read", resource: "*", effect: "allow" },
@@ -208,11 +215,14 @@ export default Plugin.define({
             }
             const text = await review;
             if (text === "") return emptyReviewResult();
+            const reviewed = reviewedByLine(callerModel);
             if (flow !== undefined) {
-              return { content: await finishFlowReport(ctx, created.id, startedAt, text) };
+              return { content: `${await finishFlowReport(ctx, created.id, startedAt, text)}\n\n${reviewed}` };
             }
             const childReport = await shapeRepairTurn(ctx, created.id, startedAt, text);
-            return { content: composeShapedReport(completeDiffReport(childReport, commentLines, tracedDefinitions)) };
+            return {
+              content: `${composeShapedReport(completeDiffReport(childReport, commentLines, tracedDefinitions))}\n\n${reviewed}`,
+            };
           } catch (error) {
             return abortedReviewResult(`Review failed: ${errorMessage(error)}`, inputs);
           } finally {

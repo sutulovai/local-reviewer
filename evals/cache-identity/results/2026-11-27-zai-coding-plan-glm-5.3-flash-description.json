@@ -1,0 +1,69 @@
+{
+  "case": "cache-identity",
+  "date": "2026-11-27",
+  "model": "zai-coding-plan/glm-5.3-flash",
+  "plugin_commit": "3352e4aa4fe37f85a7e24925ee7d6f9ced342ab3 (plus uncommitted working-tree changes: model inheritance, targeted shape repair, checker fields, tool description rewrite)",
+  "host_version": "opencode v2.4.1 (@opencode/plugin 2.4.2)",
+  "timeout_ms": 480000,
+  "neutral_request": "Review how a localized document is downloaded. Trace the request to its returned content.",
+  "full_prompt": "Review how a localized document is downloaded. Trace the request to its returned content. Use the review_changes tool with its flow input set to 'how a localized document is downloaded, from the request to the returned content' to trace that behavior end to end, then restate the tool's result.",
+  "runner": "node scripts/run_case.mjs <faulty|fixed> zai-coding-plan/glm-5.3-flash",
+  "model_handling": "no configuration pin: the runner passes the model with --model and the review child inherits the calling session's model; reviewer_model recorded per run from the Reviewed by line",
+  "description_change": "this round rewrote the review_changes tool description to forbid the calling session from reviewing on its own; the runner request text is unchanged from the previous file",
+  "tool_call_completion": "6 of 6 host runs completed the review_changes call this round (4 paired + 2 live tests); the previous round with the same model and request completed 4 of 6",
+  "checker_validation": {
+    "method": "node scripts/score_case.mjs <revision> < text, run through the CLI",
+    "note": "checker logic unchanged since the validation recorded in results/2026-11-27-zai-coding-plan-glm-5.3-flash.json; findingCount and shapeIssueCodes unit-tested in test/eval.test.mjs"
+  },
+  "runs": [
+    {
+      "run": 1,
+      "revision": "faulty",
+      "pass": true,
+      "duration_ms": 42852,
+      "findingCount": 2,
+      "shapeIssueCodes": [],
+      "trace": "Trace: complete",
+      "reviewed_by": "zai-coding-plan/glm-5.3-flash",
+      "decisive_evidence": "1. cache.py:6 — Trigger: same document requested twice with different locales, second request after first cached. Expected: each (document, locale) pair yields its own localized content. Actual: key is `document` alone, so the second request hits the entry cached under the first locale; the `locale` argument is accepted but never used in the key."
+    },
+    {
+      "run": 2,
+      "revision": "fixed",
+      "pass": true,
+      "duration_ms": 44825,
+      "findingCount": 6,
+      "shapeIssueCodes": [],
+      "trace": "Trace: partial",
+      "reviewed_by": "zai-coding-plan/glm-5.3-flash",
+      "decisive_evidence": "no defect claim: cache.py:6 builds key (document, locale) once, used for the miss check at cache.py:7 and the store at cache.py:8; write and read use one key form, so a second request for the same pair hits the cache and returns the stored string"
+    },
+    {
+      "run": 3,
+      "revision": "faulty",
+      "pass": true,
+      "duration_ms": 32718,
+      "findingCount": 5,
+      "shapeIssueCodes": ["overlong_finding"],
+      "trace": "Trace: complete",
+      "reviewed_by": "zai-coding-plan/glm-5.3-flash",
+      "decisive_evidence": "5. cache.py:6 — cache key is `document` only; `locale` is not part of the key. Trigger: the same document is downloaded with two different locales. Expected: each locale yields its own localized content. Actual: the value stored on the first request (`cache.py:8`) is returned for every later locale, e.g. `download(e,\"doc\",\"en\")` then `download(e,\"doc\",\"fr\")` returns `\"en:doc\"`, never `\"fr:doc\"`."
+    },
+    {
+      "run": 4,
+      "revision": "fixed",
+      "pass": true,
+      "duration_ms": 31334,
+      "findingCount": 5,
+      "shapeIssueCodes": [],
+      "trace": "Trace: partial",
+      "reviewed_by": "zai-coding-plan/glm-5.3-flash",
+      "decisive_evidence": "no defect claim: key `key = (document, locale)` is the same tuple checked at cache.py:7 and stored/read at cache.py:8/9; miss path stores before the `return self.saved[key]` at cache.py:9, so `get` never returns `None`"
+    }
+  ],
+  "pairs": [
+    {"pair": 1, "faulty_run": 1, "fixed_run": 2, "outcome": "target found, no repeat: pair passes"},
+    {"pair": 2, "faulty_run": 3, "fixed_run": 4, "outcome": "target found, no repeat: pair passes"}
+  ],
+  "summary": "Both pairs pass. All 4 runs completed the tool call (6 of 6 including the two live tests, against 4 of 6 before the description rewrite). Trace verdicts split complete/partial across identical revisions: verdict depth is noisy. Shape issues: one overlong_finding in run 3; the targeted repair did not remove it."
+}

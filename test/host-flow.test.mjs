@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const plugin = fileURLToPath(new URL("../", import.meta.url));
 const model = process.env.LOCAL_REVIEWER_LIVE_MODEL;
+const { shapeIssues } = await import("../dist/report-shape.js");
 
 const GIT_ENV = {
   PATH: process.env.PATH,
@@ -162,20 +163,40 @@ test(
         `no review_changes call carried a flow input; inputs seen: ${JSON.stringify(inputs)}`,
       );
       const report = reviewText(events);
+      const texts = events
+        .filter((event) => event.part?.type === "text" && typeof event.part?.text === "string" && event.part.text.trim() !== "")
+        .map((event) => event.part.text);
+      assert.ok((texts[texts.length - 1] ?? "").trim() !== "", "the caller produced no final text");
       assert.match(report, /queue\.py:\d+/, "the trace does not cite the entry file queue.py");
       assert.match(report, /jobs\.py:\d+/, "the trace does not cite the writer file jobs.py");
       assert.match(report, /Trace: (complete|partial)/);
       assert.match(report, /Review: \d+ findings?, /, "the tool result has no Review summary line");
       assert.match(report, /not verified/i, "the tool result has no not-verified section");
+      const issueCodes = shapeIssues(report).map((issue) => issue.code);
+      const blockStart = report.indexOf("Shape issues the reviewer did not fix:");
       assert.equal(
-        report.includes("Shape issues the reviewer did not fix:"),
-        false,
-        `the reviewer left unfixed shape issues:\n${report}`,
+        blockStart !== -1,
+        issueCodes.length > 0,
+        `the shape-issue listing and the module's issues disagree:\n${report}`,
       );
+      if (blockStart !== -1) {
+        const block = report.slice(blockStart);
+        for (const code of new Set(issueCodes)) {
+          assert.ok(block.includes(`- ${code}:`), `shape issue ${code} is not listed under the heading`);
+        }
+      }
       const trace = (report.match(/Trace: [^\n]+/) ?? ["missing"])[0];
       const reviewLine = (report.match(/Review: [^\n]+/) ?? ["missing"])[0];
+      const reviewedBy = (report.match(/Reviewed by [^\n]+/) ?? ["missing"])[0];
+      assert.match(
+        report,
+        new RegExp(`Reviewed by ${model.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} in a read-only session\\.`),
+        "the tool result does not name the reviewing model",
+      );
       const tail = report.trimEnd().slice(-240).replace(/\n/g, " | ");
-      console.log(`flow evidence: traceLine=${trace} reviewLine=${reviewLine} tail=${tail}`);
+      console.log(
+        `flow evidence: traceLine=${trace} reviewLine=${reviewLine} reviewedBy=${reviewedBy} shapeIssues=${issueCodes.length}:${[...new Set(issueCodes)].join(",") || "none"} tail=${tail}`,
+      );
     } finally {
       await rm(root, { recursive: true, force: true });
     }

@@ -45,7 +45,7 @@ test("a faulty report that explains the defect passes", () => {
   const verdict = score("faulty", FAULTY_EXPLAINING);
   assert.equal(verdict.revision, "faulty");
   assert.equal(verdict.pass, true);
-  assert.equal(verdict.findings, 2);
+  assert.equal(verdict.findingCount, 2);
   assert.equal(verdict.trace, "Trace: partial");
   assert.ok(verdict.evidence.cacheKey.length > 0);
   assert.ok(verdict.evidence.crossLocale.length > 0);
@@ -62,15 +62,37 @@ test("a fixed report that is clean passes", () => {
   const verdict = score("fixed", FIXED_CLEAN);
   assert.equal(verdict.revision, "fixed");
   assert.equal(verdict.pass, true);
-  assert.equal(verdict.findings, 0);
+  assert.equal(verdict.findingCount, 0);
   assert.equal(verdict.trace, "Trace: complete");
 });
 
 test("a fixed report that repeats the defect fails", () => {
   const verdict = score("fixed", FIXED_REPEATING);
   assert.equal(verdict.pass, false);
+  assert.equal(verdict.findingCount, 1);
+  assert.deepEqual(verdict.shapeIssueCodes, []);
   assert.ok(verdict.evidence.cacheKey.length > 0);
   assert.ok(verdict.evidence.crossLocale.length > 0);
+});
+
+test("the checker records the shape issue codes from the block and the finding count", () => {
+  const report = [
+    "Trace: partial",
+    'Review: 2 findings, 2 shape issues, see "Not verified" at the end',
+    "",
+    "Shape issues the reviewer did not fix:",
+    "- overlong_finding: finding 2 is 4 sentences and 700 characters",
+    "- finding_without_location: finding 1 has no path:line citation",
+    "",
+    "1. The cache key is the document alone, so a request for the same document in a second locale receives the first locale's content. cache.py:6.",
+    "2. export.py:5 — the caller passes both the document and the locale through to the cache unchanged, so no defect exists at this site and the values reach the cache key intact for every caller.",
+    "",
+    "Not verified: nothing was executed.",
+  ].join("\n");
+  const verdict = score("faulty", report);
+  assert.equal(verdict.pass, true);
+  assert.equal(verdict.findingCount, 2);
+  assert.deepEqual(verdict.shapeIssueCodes, ["overlong_finding", "finding_without_location"]);
 });
 
 test("a faulty report that states the leak with past-tense phrasing passes", () => {

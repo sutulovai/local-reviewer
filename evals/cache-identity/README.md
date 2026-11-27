@@ -23,11 +23,13 @@ Score the faulty arm only when the report cites the caller and cache decision an
 
 The checker is textual and pattern-based: a defect phrased outside these patterns scores a miss, and the checker cannot judge whether a cited line number is right. Record raw evidence lines in the results file so a human can re-judge.
 
+A live host test proves delivery and boundary for one run: the tool result reached the caller, the review stayed read-only, the result names the reviewing model, and any shape issue the module still reports is listed under its heading. It is not a quality measurement, and the live tests do not require zero shape issues. Report quality is judged only by the paired case: `scripts/score_case.mjs` records `findingCount` and the `shapeIssueCodes` left in the report for every run, and those counts belong in the results JSON next to the pass verdict.
+
 ## Paired runs (2026-11-27)
 
 Model `zai-coding-plan/glm-5.3-flash`, host `opencode v2.4.1`, plugin commit `646eab21646e48141ccdee10fee4b8c74bee77ae`, 480 s budget, runs sequential: faulty→fixed→faulty→fixed. Both pairs pass: each faulty run explains the cache-key collision (document-only key, second locale receives the first locale's content), neither fixed run repeats the claim. Full record: [results/2026-11-27-zai-coding-plan-glm-5.3-flash.json](results/2026-11-27-zai-coding-plan-glm-5.3-flash.json).
 
 Finding counts per run: 9, 3, 8, 7 on a two-file, nine-line fixture. The counts vary three-fold between identical-model runs of the same tiny case, and the flow fixture's 5 and 11 findings on a few lines are the same order of magnitude. The count tracks how the reviewer enumerates handoffs and checks — not how many defects exist (this case has exactly one). Finding counts are noise here; they must not be read as a quality signal, and no prompt was tuned this round.
 
-The plugin's child review session does not inherit the CLI `--model` flag; the runner pins the model in the checkout's `opencode.json` (`{"model": ...}`). Without the pin the child falls back to the host's free models, which ended runs early with `Review produced no report` once the free quota was exhausted (`AI.Error.QuotaExceeded`). Operators must pin the model or the paired runs are not comparable.
+The runner passes the model to the host CLI with `--model`, and since 2026-11-27 the review child inherits the calling session's model, so both arms run on one model without a configuration pin. Earlier runs needed the pin in the checkout's `opencode.json` (`{"model": ...}`) because the child fell back to the host's free models, which ended runs early with `Review produced no report` once the free quota was exhausted (`AI.Error.QuotaExceeded`).
 

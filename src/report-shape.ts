@@ -201,14 +201,24 @@ export function composeShapedReport(report: string): string {
   return block === null ? `${summary}\n\n${body}` : `${summary}\n\n${block}\n\n${body}`;
 }
 
-export function shapeRepairPrompt(): string {
+const REPAIR_FIXES: Record<ShapeIssueCode, string> = {
+  no_numbered_findings: "number every finding across the whole review in one sequence from 1",
+  numbering_restarts: "renumber all findings in one sequence from 1, without restarting between groups of work",
+  no_not_verified_section: `end with a "## ${NOT_VERIFIED_HEADING_TEXT}" section listing what you did not verify and why`,
+  finding_without_location: "add the location",
+  finding_too_terse: "state the consequence the caller feels, with its path:line, to reach the minimum",
+  overlong_finding: `rewrite it in at most 2 sentences and under ${MAX_FINDING_LENGTH} characters, keeping its path:line and the consequence`,
+};
+
+export function shapeRepairPrompt(issues: readonly ShapeIssue[]): string {
+  if (issues.length === 0) return "";
+  const instructions = issues.map((issue) => {
+    const named = `${issue.detail.charAt(0).toUpperCase()}${issue.detail.slice(1)}`;
+    return `- ${named}; ${REPAIR_FIXES[issue.code]}`;
+  });
   return [
-    "Do not redo the review. Restate the same report in the required shape, keeping every finding and every piece of evidence you already have:",
-    "- Open with a one-line verdict.",
-    "- number every finding across the whole review in one sequence from 1, without restarting between groups of work.",
-    "- State each finding in one or two sentences and cite the `path:line` that supports it.",
-    "- Write each finding in the security category in full prose covering trigger, consequence, and fix.",
-    `- End with a "## ${NOT_VERIFIED_HEADING_TEXT}" section listing what you did not verify and why.`,
+    "Do not redo the review. Restate the same report in the required shape, keeping every finding and every piece of evidence you already have. Fix exactly these reported shape issues:",
+    ...instructions,
     "Add nothing you have not already established, and drop nothing.",
   ].join("\n");
 }
