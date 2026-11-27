@@ -21,8 +21,12 @@ export function delay(milliseconds: number): Promise<void> {
   });
 }
 
-export function abortedReviewResult(headline: string, inputs: readonly ReviewInput[]): { readonly content: string } {
-  const lines = [headline, "Inputs the review was going to cover:"];
+export function abortedReviewResult(
+  headline: string,
+  inputs: readonly ReviewInput[],
+  coverage?: string,
+): { readonly content: string } {
+  const lines = [...(coverage === undefined ? [] : [coverage]), headline, "Inputs the review was going to cover:"];
   for (const input of inputs) {
     lines.push(`- ${input.path} (${input.status})`);
   }

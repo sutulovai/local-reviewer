@@ -1,7 +1,7 @@
 import { Plugin } from "@opencode/plugin";
-import { changedDefinitionLocations, definitionReferences, untracedDefinitions } from "./changed-definitions.js";
+import { changedDefinitionLocations, definitionReferences } from "./changed-definitions.js";
 import type { TracedDefinition } from "./changed-definitions.js";
-import { addedCommentLocations, unaddressedComments } from "./comment-lines.js";
+import { addedCommentLocations } from "./comment-lines.js";
 import type { AddedComment } from "./comment-lines.js";
 import {
   composeFlowReport,
@@ -15,6 +15,7 @@ import {
 import { GUARD_MESSAGE, reviewToolViolation } from "./review-guard.js";
 import { abortedReviewResult, delay, emptyReviewResult, errorMessage, REVIEW_TIMEOUT_MS } from "./review-limits.js";
 import { composeShapedReport, shapeIssues, shapeRepairPrompt } from "./report-shape.js";
+import { composeDiffResult, coverageLine, coverageCounts } from "./review-coverage.js";
 import { reviewPrompt } from "./review-prompt.js";
 import { selectChanges } from "./review-selection.js";
 import { childSessionModel, reviewedByLine } from "./review-session.js";
@@ -40,31 +41,6 @@ function flowInput(input: unknown): string | undefined {
   if (typeof input !== "object" || input === null) return undefined;
   const flow = (input as { flow?: unknown }).flow;
   return typeof flow === "string" && flow !== "" ? flow : undefined;
-}
-
-function completeDiffReport(
-  report: string,
-  commentLines: readonly AddedComment[],
-  tracedDefinitions: readonly TracedDefinition[],
-): string {
-  const unaddressed = unaddressedComments(report, commentLines);
-  const untraced = untracedDefinitions(report, tracedDefinitions);
-  let content = report;
-  if (unaddressed.length > 0) {
-    content += `\n\nAdded comments the reviewer did not address:\n${unaddressed
-      .map((comment) => `- ${comment.path}:${comment.line}`)
-      .join("\n")}`;
-  }
-  if (untraced.length > 0) {
-    content += "\n\nChanged definitions the reviewer did not trace:";
-    for (const entry of untraced) {
-      content += `\n- ${entry.definition.name} at ${entry.definition.path}:${entry.definition.line}, reference not cited:`;
-      for (const reference of entry.references) {
-        content += `\n  - ${reference.path}:${reference.line}`;
-      }
-    }
-  }
-  return content;
 }
 
 async function repairReply(
@@ -161,6 +137,7 @@ export default Plugin.define({
           const flow = flowInput(input);
           let child: CreatedSession | undefined;
           let inputs: readonly ReviewInput[] = [];
+          let coverage: string | undefined;
           try {
             let prompt: string;
             let commentLines: readonly AddedComment[] = [];
@@ -177,6 +154,7 @@ export default Plugin.define({
                 input.patch === null ? [] : changedDefinitionLocations(input.path, input.patch),
               );
               tracedDefinitions = await definitionReferences(ctx.location.directory, changedDefinitions);
+              coverage = coverageLine(coverageCounts(inputs));
               prompt = reviewPrompt(inputs, commentLines, tracedDefinitions);
             } else {
               const candidates = await findFlowEntryPoints(ctx.location.directory, flow);
@@ -211,7 +189,7 @@ export default Plugin.define({
             if (timedOut) {
               review.catch(() => undefined);
               await ctx.session.interrupt({ sessionID: created.id }).catch(() => undefined);
-              return abortedReviewResult(`Review timed out after ${REVIEW_TIMEOUT_MS} ms and was stopped.`, inputs);
+              return abortedReviewResult(`Review timed out after ${REVIEW_TIMEOUT_MS} ms and was stopped.`, inputs, coverage);
             }
             const text = await review;
             if (text === "") return emptyReviewResult();
@@ -221,10 +199,10 @@ export default Plugin.define({
             }
             const childReport = await shapeRepairTurn(ctx, created.id, startedAt, text);
             return {
-              content: `${composeShapedReport(completeDiffReport(childReport, commentLines, tracedDefinitions))}\n\n${reviewed}`,
+              content: composeDiffResult(childReport, commentLines, tracedDefinitions, inputs, reviewed),
             };
           } catch (error) {
-            return abortedReviewResult(`Review failed: ${errorMessage(error)}`, inputs);
+            return abortedReviewResult(`Review failed: ${errorMessage(error)}`, inputs, coverage);
           } finally {
             if (child !== undefined) {
               guarded.delete(child.id);

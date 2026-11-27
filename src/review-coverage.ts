@@ -1,0 +1,89 @@
+import type { AddedComment } from "./comment-lines.js";
+import { unaddressedComments } from "./comment-lines.js";
+import type { TracedDefinition } from "./changed-definitions.js";
+import { untracedDefinitions } from "./changed-definitions.js";
+import { MAX_TOTAL_PATCH_CHARS, patchesOverBudget } from "./review-prompt.js";
+import { composeShapedReport } from "./report-shape.js";
+import type { ReviewInput } from "./review-selection.js";
+
+export interface CoverageCounts {
+  readonly total: number;
+  readonly offered: number;
+  readonly withoutPatch: number;
+  readonly reasons: Readonly<Record<string, number>>;
+}
+
+export function coverageCounts(inputs: readonly ReviewInput[], limit = MAX_TOTAL_PATCH_CHARS): CoverageCounts {
+  const omitted = patchesOverBudget(inputs, limit);
+  const reasons: Record<string, number> = {};
+  let offered = 0;
+  let withoutPatch = 0;
+  for (const input of inputs) {
+    if (
+      input.excluded === null &&
+      !omitted.has(input.path) &&
+      (input.patch !== null || input.content !== null)
+    ) {
+      offered += 1;
+      continue;
+    }
+    withoutPatch += 1;
+    const reason = coverageReason(input, omitted.has(input.path));
+    reasons[reason] = (reasons[reason] ?? 0) + 1;
+  }
+  return { total: inputs.length, offered, withoutPatch, reasons };
+}
+
+function coverageReason(input: ReviewInput, omitted: boolean): string {
+  if (omitted) return "by the size limit";
+  if (input.excluded !== null) {
+    if (input.excluded === "binary" || input.excluded === "too large") return input.excluded;
+    if (input.excluded.startsWith("unreadable")) return "unreadable";
+    return input.excluded;
+  }
+  return input.status === "untracked" ? "no content" : "no patch";
+}
+
+export function coverageLine(counts: CoverageCounts, batches = 1): string {
+  const breakdown = Object.entries(counts.reasons)
+    .filter(([, count]) => count > 0)
+    .map(([reason, count]) => `${count} ${reason}`)
+    .join(", ");
+  const reasons = breakdown === "" ? "" : ` (${breakdown})`;
+  const plural = (count: number) => (count === 1 ? "" : "s");
+  return `Coverage: ${counts.total} changed path${plural(counts.total)}, ${counts.offered} offered with ${counts.offered === 1 ? "its" : "their"} patch, ${counts.withoutPatch} listed without one${reasons}. ${batches} ${batches === 1 ? "batch" : "batches"}.`;
+}
+
+export function composeDiffResult(
+  report: string,
+  commentLines: readonly AddedComment[],
+  tracedDefinitions: readonly TracedDefinition[],
+  inputs: readonly ReviewInput[],
+  reviewedBy: string,
+): string {
+  const unaddressed = unaddressedComments(report, commentLines);
+  const untraced = untracedDefinitions(report, tracedDefinitions);
+  const excluded = inputs.filter((input) => input.excluded !== null);
+  let content = report;
+  if (unaddressed.length > 0) {
+    content += `\n\nAdded comments the reviewer did not address:\n${unaddressed
+      .map((comment) => `- ${comment.path}:${comment.line}`)
+      .join("\n")}`;
+  }
+  if (untraced.length > 0) {
+    content += "\n\nChanged definitions the reviewer did not trace:";
+    for (const entry of untraced) {
+      content += `\n- ${entry.definition.name} at ${entry.definition.path}:${entry.definition.line}, reference not cited:`;
+      for (const reference of entry.references) {
+        content += `\n  - ${reference.path}:${reference.line}`;
+      }
+    }
+  }
+  if (excluded.length > 0) {
+    content += "\n\nExcluded inputs (not reviewed):";
+    for (const input of excluded) {
+      content += `\n- ${input.path} (${input.status}): ${input.excluded}`;
+    }
+  }
+  return `${coverageLine(coverageCounts(inputs))}\n${composeShapedReport(content)}\n\n${reviewedBy}`;
+}

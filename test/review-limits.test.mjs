@@ -67,3 +67,19 @@ test("an empty-report result ends with the instruction not to review the changes
   assert.ok(result.content.startsWith("Review produced no report."));
   assert.ok(result.content.endsWith(REVIEW_FAILURE_ADVICE));
 });
+
+test("a timeout result opens with the coverage line", () => {
+  const result = abortedReviewResult("Review timed out after 600000 ms and was stopped.", [input("a.ts", "x")], "Coverage: 1 changed path, 1 offered with its patch, 0 listed without one. 1 batch.");
+  assert.equal(result.content.split("\n")[0], "Coverage: 1 changed path, 1 offered with its patch, 0 listed without one. 1 batch.");
+  assert.ok(result.content.endsWith(REVIEW_FAILURE_ADVICE));
+});
+
+test("a failure result opens with the coverage line", () => {
+  const result = abortedReviewResult("Review failed: boom", [input("a.ts", "x")], "Coverage: 1 changed path, 1 offered with its patch, 0 listed without one. 1 batch.");
+  assert.equal(result.content.split("\n")[0], "Coverage: 1 changed path, 1 offered with its patch, 0 listed without one. 1 batch.");
+});
+
+test("a failure result without a coverage line keeps its shape", () => {
+  const result = abortedReviewResult("Review failed: boom", []);
+  assert.equal(result.content.split("\n")[0], "Review failed: boom");
+});
