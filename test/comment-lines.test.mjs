@@ -41,14 +41,62 @@ test("line numbers continue from the second hunk header", () => {
 
 test("file headers are not comment lines", () => {
   const patch = [
-    "diff --git a/notes.md b/notes.md",
+    "diff --git a/fresh.py b/fresh.py",
     "--- /dev/null",
-    "+++ b/notes.md",
+    "+++ b/fresh.py",
     "@@ -0,0 +1,2 @@",
     "+# hello",
     "+world",
   ].join("\n");
-  assert.deepEqual(addedCommentLocations("notes.md", patch), [{ path: "notes.md", line: 1 }]);
+  assert.deepEqual(addedCommentLocations("fresh.py", patch), [{ path: "fresh.py", line: 1 }]);
+});
+
+test("a Markdown heading is not a comment line", () => {
+  const patch = [
+    "diff --git a/notes.md b/notes.md",
+    "--- a/notes.md",
+    "+++ b/notes.md",
+    "@@ -1,2 +1,3 @@",
+    " intro",
+    "+# Heading",
+    "+body text",
+  ].join("\n");
+  assert.deepEqual(addedCommentLocations("notes.md", patch), []);
+});
+
+test("a YAML list item is not a comment line", () => {
+  const patch = [
+    "diff --git a/flow.yml b/flow.yml",
+    "--- a/flow.yml",
+    "+++ b/flow.yml",
+    "@@ -1,2 +1,4 @@",
+    " key: value",
+    "+- list entry",
+    "+* starred entry",
+    "+# real comment",
+  ].join("\n");
+  assert.deepEqual(addedCommentLocations("flow.yml", patch), [{ path: "flow.yml", line: 4 }]);
+});
+
+test("a Dockerfile hash line is a comment and an unknown extension is never scanned", () => {
+  const dockerfile = [
+    "diff --git a/Dockerfile b/Dockerfile",
+    "--- a/Dockerfile",
+    "+++ b/Dockerfile",
+    "@@ -1,2 +1,3 @@",
+    " FROM alpine",
+    "+# pin the base image",
+  ].join("\n");
+  assert.deepEqual(addedCommentLocations("Dockerfile", dockerfile), [{ path: "Dockerfile", line: 2 }]);
+  const spreadsheet = [
+    "diff --git a/data.csv b/data.csv",
+    "--- a/data.csv",
+    "+++ b/data.csv",
+    "@@ -1,2 +1,3 @@",
+    " a,b",
+    "+# not a comment header",
+  ].join("\n");
+  assert.deepEqual(addedCommentLocations("data.csv", spreadsheet), []);
 });
 
 test("a plus line with trailing code is not a comment", () => {

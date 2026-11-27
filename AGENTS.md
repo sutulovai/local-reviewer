@@ -19,15 +19,11 @@ These instructions also work by opening the linked files directly. The coordinat
 - Judge review quality against faulty and corrected revisions using the same neutral request. File counts alone do not establish that the reviewer followed a handoff or found a defect.
 - From the project root run `python3 -B scripts/check.py`; prerequisites are in the [README](README.md).
 
-## Git identity
-
-- This is a personal repository: commits use `Artem Sutulov <sutulovartems@gmail.com>`, set as the repo-local `git config`. Run `git var GIT_AUTHOR_IDENT` before the first commit of a session and stop if the address differs.
-
 ## Comments are not allowed by default
 
 - A comment is permitted only when it names why it exists with one of these tags: `WORKAROUND:`, `EXTERNAL:`, `INVARIANT:`, `INCIDENT:`. Test files may also use the labels `# given`, `# when`, `# then`, and the same with `//`.
 - `python3 -B scripts/check.py` rejects any other comment line as `path:line: comment without a reason tag`.
-- If code seems to need a clarifying comment, fix the code instead: rename, split, or restructure it.
+- When a comment would be needed to explain the code, change the code until it explains itself.
 
 ## Borrowed material carries no foreign names
 

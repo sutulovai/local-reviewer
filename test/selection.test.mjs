@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-const { selectChanges } = await import("../src/review-selection.ts");
+const { selectChanges } = await import("../dist/review-selection.js");
 
 const GIT_ENV = {
   PATH: process.env.PATH,

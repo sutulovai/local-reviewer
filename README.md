@@ -26,12 +26,13 @@ Does not exist yet:
 
 1. The user asks in natural language to review the current changes. The session model sees a tool named `review_changes`, registered in `setup` through `ctx.tool.transform` in [src/index.ts](src/index.ts). The tool takes no input.
 2. `selectChanges` in [src/review-selection.ts](src/review-selection.ts) reads `git status --porcelain=v1` and `git ls-files --others`. A tracked file lands as `staged`, `unstaged`, or `both`; the patch is taken against the index or against `HEAD` accordingly. A rename appears as two inputs, the old and the new path. A deleted file keeps its patch but no content. Untracked files carry full content and no patch. Content containing a zero byte is excluded as `binary`, content over 1 MiB as `too large`, an unreadable file as `unreadable: <errno>`.
-3. `addedCommentLocations` scans each patch for added lines whose content starts with `//`, `#`, `/*`, or `*`, resolving new-side line numbers from the `@@` hunk headers. Inputs without a patch are not scanned.
+3. `addedCommentLocations` scans each patch for added lines whose content starts with the file's comment prefix: `//`, `/*`, or `*` for C-like code files (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.java`, `.kt`, `.go`, `.rs`, `.c`, `.h`, `.cpp`, `.cs`, `.swift`, `.scala`), and `#` for `.py`, `.rb`, `.sh`, `.bash`, `.yml`, `.yaml`, `.toml`, `.tf`, `.sql`, `Dockerfile`, and `.properties`. New-side line numbers are resolved from the `@@` hunk headers. Files without a recognized code extension are never scanned, and inputs without a patch are not scanned.
 4. The tool creates a child session with the caller as parent and session permission rules that deny everything except `read`, `glob`, and `grep`.
 5. Three restrictions apply to the child: those permission rules; the tool guard `reviewToolViolation`, run from a `tool.execute.before` hook and rejecting every other tool in a review session; and the shell guard on `shell.create.before`, which rejects every shell command while a review is in flight (the shell event carries no session ID, so the guard cannot be scoped to one session).
-6. The child is prompted with the review request: every input and its diff, excluded inputs with their reasons, the added `path:line` comment facts, and the report rules — findings with path, line, trigger, expected and actual behavior; follow callers outside the diff when needed; keep unverifiable claims out of the findings; judge every listed comment; write no comments.
-7. When the child finishes, `finalAssistantText` takes its last assistant text and `unaddressedComments` checks that every listed `path:line` string occurs in the report. Missing ones are appended to the tool result under "Added comments the reviewer did not address".
-8. The child session is removed, and the report returns as the tool result. The calling model relays it to the user.
+6. The child is prompted with the review request: every input and its diff, excluded inputs with their reasons, the added `path:line` comment facts, and the report rules — findings with path, line, trigger, expected and actual behavior; follow callers outside the diff when needed; keep unverifiable claims out of the findings; judge every listed comment; write no comments. The total patch text embedded in the prompt is capped at 200,000 characters: once the next patch would cross the cap, that patch and any later patch that no longer fits are left out, and their inputs are listed as `patch omitted (total diff size limit); read the file with the read tool` instead. The budget never omits an input without a patch.
+7. The child is awaited with a 600,000 ms (10-minute) timeout. On expiry the child session is interrupted and removed, and the tool result reports the timeout and lists the inputs the review was going to cover. Any thrown error returns the same shape with the error message.
+8. When the child finishes, `finalAssistantText` takes its last assistant text and `unaddressedComments` checks that every listed `path:line` string occurs in the report. Missing ones are appended to the tool result under "Added comments the reviewer did not address".
+9. The child session is removed, and the report returns as the tool result. The calling model relays it to the user.
 
 ```text
 user asks for a review
@@ -61,11 +62,22 @@ The live acceptance test ([test/host.test.mjs](test/host.test.mjs)) plants an un
 
 ## Install and use
 
-Requirements: OpenCode v2.4.1 or newer (observed on v2.4.1), Node 22.12+, Git 2.28+, a configured model. Add the plugin to the checkout's `opencode.json`, by package name or local path:
+Requirements: OpenCode v2.4.1 or newer (observed on v2.4.1), Node 22.12+, Git 2.28+, a configured model. The package is not published to a registry yet; build it from a fresh clone:
+
+```sh
+git clone https://github.com/sutulovai/local-reviewer
+cd local-reviewer
+npm install
+npm run build
+```
+
+Then reference that checkout by local path in the `plugins` array of the `opencode.json` of the checkout you want reviewed:
 
 ```json
-{ "plugins": ["local-reviewer"] }
+{ "plugins": ["../local-reviewer"] }
 ```
+
+The host resolves that local path relative to the configuration file; this project has not verified that resolution — check your host's plugin-loading documentation for how the path is interpreted.
 
 Open a session in that checkout and ask in natural language: "review the current changes". There is no slash command. What comes back: the report as the tool result, with excluded inputs and their reasons, the added-comment judgments, and the fallback section if the reviewer skipped a listed comment. With no changes the tool answers "Nothing to review: there are no staged, unstaged, or untracked changes."
 
@@ -74,12 +86,16 @@ Open a session in that checkout and ask in natural language: "review the current
 - `npm run build` — compiles `src/` to `dist/`.
 - `npm test` — build plus `node --test test/`: the unit tests above; the live host test is skipped unless the model variable is set.
 - `python3 -B scripts/check.py` — the local reference boundary, the reason-tag comment gate, OpenSpec validation, and the synthetic fixture unittest.
-- `npm run test:live` with `LOCAL_REVIEWER_LIVE_MODEL=provider/model` — one end-to-end run against a real host and model. This spends model calls, and one pass is one observation: it proves the boundary and delivery of that single run, nothing more.
+- `npm run test:live` with `LOCAL_REVIEWER_LIVE_MODEL=provider/model` — one end-to-end run against a real host and model; it also needs the host CLI (`opencode`) on `PATH`. This spends model calls, and one pass is one observation: it proves the boundary and delivery of that single run, nothing more.
+
+CI (the [Contributor checks workflow](.github/workflows/check.yml)) runs `npm ci`, `npm run build`, `npm test`, and the Python check on push and pull requests. It does not run the live model test: `LOCAL_REVIEWER_LIVE_MODEL` is not set there, so `npm test` skips it.
 
 ## Limitations
 
-- Comment detection sees only line-start prefixes; an inline trailing comment added on a code line is not listed.
+- Comment detection covers only recognized code files and only line-start prefixes: an inline trailing comment added on a code line is not listed, and a `#` or `*` line in a file without a recognized code extension (a Markdown heading, a YAML or Markdown list entry) is not listed either.
 - Comment scanning needs a patch, so untracked and excluded inputs are never scanned for comments.
+- The total patch text in the review prompt is capped at 200,000 characters. A working tree whose diffs exceed the cap is partially reviewed: every input whose patch was left out is listed as omitted, not reviewed, even though its file can still be read by the reviewer.
+- A review that runs longer than 10 minutes (600,000 ms) is interrupted and reported as timed out, with the list of inputs it was going to cover; there is no resumption and no partial report.
 - The child's tool calls are not visible in the caller's event stream, so the live test cannot watch the reviewer directly; it asserts checkout state instead.
 - The calling model relays the report and may reword it; byte fidelity of the delivered text is not guaranteed.
 - Inputs over 1 MiB, binary files, and unreadable files are excluded with a reason, not reviewed.
@@ -92,3 +108,7 @@ Open a session in that checkout and ask in natural language: "review the current
 ## Contributing
 
 Read [AGENTS.md](AGENTS.md) first: it indexes the repository skills and the working rules. Pick one implementation slice at a time from the [active change](openspec/changes/local-behavior-review/tasks.md) and keep the [behavior spec](openspec/changes/local-behavior-review/specs/behavior-review/spec.md) current with any behavior change. For scoping and implementing a slice use the reviewer-slice skill; for judging review quality against paired revisions use the review-quality skill; the reference-digest skill covers the optional local research checkouts. Run the checks above before reporting done; commit only when the change has been requested.
+
+## License
+
+[Apache-2.0](LICENSE).
