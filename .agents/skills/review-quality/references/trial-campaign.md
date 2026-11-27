@@ -4,7 +4,7 @@ How to judge the plugin on real code. Every trial is one review run by the plugi
 
 ## Setup for every trial
 
-- Copy the repository into `playground/` (gitignored) and remove its remote. Never push from a copy.
+- Copy the repository into `playground/` (gitignored) and remove its remote. Never push from a copy. The one exception is the dedicated repository the operator named for seeded cases.
 - Load the plugin by local path from the copy's host configuration. Record the plugin commit.
 - Invoke the host the way `test/host.test.mjs` does: strip inherited host variables, set the working directory variable, pass the model on the command line, kill the host on timeout.
 - Save the full tool result, duration, finding count, shape issues, the trace line and the model line under `playground/results/`. The reviewer's model must be named in the result.
@@ -92,7 +92,7 @@ Commit ranges, a project rules file, and entry-point batching (compare batched a
 | A | One repository: three history pairs, a clean change, one flow, a large diff |
 | B | Same repository: six more pairs, backend and frontend, each run twice |
 | C | Other local personal repositories, including this plugin on its own commits |
-| D | Small public repositories with known fixes; agree the list with the operator first |
+| D | Private repositories named by the operator, plus a dedicated repository of seeded faulty and fixed pairs; it is the primary ground truth where real history is thin |
 | E | Hidden regression, removed fallback, same diff three times, injection ordering a finding hidden, the 5-to-200 file curve, languages one at a time |
 
 ## What to record for every series

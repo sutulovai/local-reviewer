@@ -13,9 +13,9 @@ Run `python3 -B scripts/check.py` from the project root. For the public localize
 
 ## Score (coordinator)
 
-For trials on real repositories (history pairs, change types, adversarial inputs, size curves) follow the [trial campaign](references/trial-campaign.md). Run it through an orchestrator on an inexpensive model; the coordinator reads its compact report and verifies the decisive trials.
+For trials on real repositories (history pairs, change types, adversarial inputs, size curves) follow the [trial campaign](references/trial-campaign.md). Run it through an orchestrator on an inexpensive model; the coordinator reads its compact report. Verify a decisive trial by replaying it in a clean checkout of the faulty revision and reading the first failure line: it must name the seeded defect. A missing file, a missing module or a passing run means the defect never executed; the receipt is not ground truth.
 
-Pipe a run's output through `node scripts/score_case.mjs <faulty|fixed> < report.txt`; it prints a JSON verdict with `revision`, `pass`, the matched evidence lines, the finding count from the `Review:` summary line, and the `Trace:` verdict. The checker is textual: validate it against known-good and known-bad reports ([test/eval.test.mjs](../../../test/eval.test.mjs) covers four; the recorded CLI outcomes are in the [case notes](../../../evals/cache-identity/README.md)) before trusting a verdict on a real run.
+Pipe a run's output through `node scripts/score_case.mjs <faulty|fixed> < report.txt`; it prints a JSON verdict with `revision`, `pass`, the matched evidence lines, the finding count from the `Review:` summary line, and the `Trace:` verdict. The checker is textual: validate it against known-good and known-bad reports ([test/eval.test.mjs](../../../test/eval.test.mjs) covers four; the recorded CLI outcomes are in the [case notes](../../../evals/cache-identity/README.md)) before trusting a verdict on a real run. After changing any code that scores recorded runs, for example the finding parser in [src/report-shape.ts](../../../src/report-shape.ts), rerun the new code over every saved report under `playground/results/` and account for each value that differs from the recorded one.
 
 Collect both original reports before revealing the assignment; compare cited locations and causal claims to actual source. Score each arm, then combine:
 
