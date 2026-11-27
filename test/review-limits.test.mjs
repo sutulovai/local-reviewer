@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { abortedReviewResult } = await import("../dist/review-limits.js");
+const { abortedReviewResult, emptyReviewResult, REVIEW_FAILURE_ADVICE } = await import("../dist/review-limits.js");
 const { patchesOverBudget, MAX_TOTAL_PATCH_CHARS } = await import("../dist/review-prompt.js");
 
 function input(path, patch) {
@@ -40,11 +40,30 @@ test("an aborted review result states the cause and lists every input that was g
       "Inputs the review was going to cover:",
       "- a.ts (unstaged)",
       "- b.bin (untracked)",
+      REVIEW_FAILURE_ADVICE,
     ].join("\n"),
   });
 });
 
 test("an aborted review result without inputs still states the cause", () => {
   const result = abortedReviewResult("Review failed: boom", []);
-  assert.deepEqual(result, { content: "Review failed: boom\nInputs the review was going to cover:" });
+  assert.deepEqual(result, {
+    content: ["Review failed: boom", "Inputs the review was going to cover:", REVIEW_FAILURE_ADVICE].join("\n"),
+  });
+});
+
+test("a timeout result ends with the instruction not to review the changes itself", () => {
+  const result = abortedReviewResult("Review timed out after 600000 ms and was stopped.", [input("a.ts", "x")]);
+  assert.ok(result.content.endsWith(REVIEW_FAILURE_ADVICE));
+});
+
+test("an error result ends with the instruction not to review the changes itself", () => {
+  const result = abortedReviewResult("Review failed: boom", []);
+  assert.ok(result.content.endsWith(REVIEW_FAILURE_ADVICE));
+});
+
+test("an empty-report result ends with the instruction not to review the changes itself", () => {
+  const result = emptyReviewResult();
+  assert.ok(result.content.startsWith("Review produced no report."));
+  assert.ok(result.content.endsWith(REVIEW_FAILURE_ADVICE));
 });

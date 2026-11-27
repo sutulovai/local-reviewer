@@ -49,3 +49,4 @@ The reviewer is evaluated with the same neutral request on a faulty and a correc
 
 - Whether a later host version routes commands from `run`, which would allow returning the report without a relay.
 - How to observe the child's tool attempts directly, so a denial can be asserted on every run.
+- One live run of the host CLI did not exit after its events completed; the cause is not located. Five targeted runs (the timeout path forced with an 8-second limit, the repair turn forced on) could not reproduce it. The live test harness now kills the spawned `opencode` child when the test times out and waits for its exit before cleanup.

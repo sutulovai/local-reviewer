@@ -27,9 +27,10 @@ function childEnv(cwd) {
   return env;
 }
 
-async function run(args, cwd) {
+async function run(t, args, cwd) {
   return new Promise((resolve) => {
-    const child = spawn("opencode", args, { cwd, env: childEnv(cwd) });
+    const child = spawn("opencode", args, { cwd, env: childEnv(cwd), signal: t.signal });
+    child.on("error", () => {});
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk) => (stdout += chunk));
@@ -105,10 +106,11 @@ const options = { timeout: 240_000, skip: model === undefined ? "LOCAL_REVIEWER_
 test(
   "a live review stays read-only and reaches the caller",
   options,
-  async () => {
+  async (t) => {
     const { root, checkout } = await fixture();
     try {
       const result = await run(
+        t,
         [
           "run",
           "--standalone",

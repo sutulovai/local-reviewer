@@ -14,8 +14,12 @@ const {
   flowEntryPoints,
   findFlowEntryPoints,
   MAX_FLOW_ENTRY_POINTS,
+  MAX_FLOW_REPAIRS,
   VERIFIED_HANDOFFS_HEADING,
   UNRESOLVED_HANDOFFS_HEADING,
+  repairNeeded,
+  flowRepairPrompt,
+  composeFlowReport,
 } = await import("../dist/flow-review.js");
 
 const GIT_ENV = {
@@ -143,6 +147,60 @@ test("traceLine names each verdict in plain words", () => {
   assert.equal(traceLine("traced"), "Trace: complete");
   assert.equal(traceLine("partial"), "Trace: partial");
   assert.equal(traceLine("undeclared"), "Trace: the reviewer did not declare its handoffs");
+});
+
+test("the repair budget is one turn", () => {
+  assert.equal(MAX_FLOW_REPAIRS, 1);
+});
+
+test("repairNeeded is true only for an undeclared verdict within the repair budget", () => {
+  assert.equal(repairNeeded("undeclared", 0), true);
+  assert.equal(repairNeeded("undeclared", 1), false);
+  assert.equal(repairNeeded("undeclared", 2), false);
+  assert.equal(repairNeeded("traced", 0), false);
+  assert.equal(repairNeeded("partial", 0), false);
+});
+
+test("flowRepairPrompt asks for only the two sections with both-side citations and what was looked for", () => {
+  const prompt = flowRepairPrompt();
+  assert.ok(prompt.includes(`## ${VERIFIED_HANDOFFS_HEADING}`));
+  assert.ok(prompt.includes(`## ${UNRESOLVED_HANDOFFS_HEADING}`));
+  assert.ok(prompt.includes("both sides"));
+  assert.ok(prompt.includes("what you looked for"));
+  assert.ok(prompt.includes("only"));
+});
+
+test("composeFlowReport appends the handoff sections of the repair to the original report", () => {
+  const original = "Findings:\n1. src/x.ts:9 swallows the result";
+  const repair = [
+    "Some closing note about what was not verified.",
+    "",
+    "## Verified handoffs",
+    "- src/queue.py:7 -> src/jobs.py:1",
+    "",
+    "## Unresolved handoffs",
+    "- src/api.ts:40 -> consumer unknown: searched src/consumers/**, found nothing",
+  ].join("\n");
+  const composed = composeFlowReport(original, repair);
+  assert.ok(composed.startsWith(original));
+  assert.ok(composed.includes("## Verified handoffs\n- src/queue.py:7 -> src/jobs.py:1"));
+  assert.ok(
+    composed.includes("## Unresolved handoffs\n- src/api.ts:40 -> consumer unknown: searched src/consumers/**, found nothing"),
+  );
+  assert.ok(!composed.includes("Some closing note"));
+  assert.equal(flowVerdict(composed), "partial");
+});
+
+test("composeFlowReport returns the original when the repair declares no handoff sections", () => {
+  const original = "Findings:\n1. src/x.ts:9 swallows the result";
+  assert.equal(composeFlowReport(original, "I still cannot name the handoffs."), original);
+  assert.equal(composeFlowReport(original, ""), original);
+});
+
+test("composeFlowReport keeps an empty section as its heading line", () => {
+  const composed = composeFlowReport("Findings.", "## Unresolved handoffs\nNone.");
+  assert.ok(composed.includes("## Unresolved handoffs"));
+  assert.equal(flowVerdict("## Unresolved handoffs\nNone."), "undeclared");
 });
 
 test("flowWords keeps only words of four letters or more, five at most, in request order", () => {

@@ -2,6 +2,15 @@ import type { ReviewInput } from "./review-selection.js";
 
 export const REVIEW_TIMEOUT_MS = 600_000;
 
+export const REVIEW_FAILURE_ADVICE =
+  "Do not review or trace the changes yourself; report this failure to the user instead.";
+
+export function emptyReviewResult(): { readonly content: string } {
+  return {
+    content: `Review produced no report. Check that a model is configured for this location. ${REVIEW_FAILURE_ADVICE}`,
+  };
+}
+
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -17,5 +26,6 @@ export function abortedReviewResult(headline: string, inputs: readonly ReviewInp
   for (const input of inputs) {
     lines.push(`- ${input.path} (${input.status})`);
   }
+  lines.push(REVIEW_FAILURE_ADVICE);
   return { content: lines.join("\n") };
 }

@@ -118,3 +118,17 @@ When two reviewer configurations or two revisions are compared, each run SHALL l
 #### Scenario: One run loaded an instruction file the other did not
 - **WHEN** one compared run loaded an instruction file that the other run did not load
 - **THEN** the acceptance record reports the runs as not comparable.
+
+### Requirement: Declare the handoffs of a whole-behavior review
+For a whole-behavior review the plugin SHALL derive one verdict line from the report's declared handoffs: complete, partial, or not declared. When the reviewer declares none, the plugin SHALL ask it once, in the same restricted session, to state the verified and unresolved handoffs, and SHALL derive the verdict from that reply. A trace with no declared handoffs SHALL be reported as not verified.
+
+#### Scenario: The reviewer omits the handoff sections
+- **WHEN** the first report has neither handoff section
+- **THEN** the plugin asks the reviewer once for both sections and the returned text opens with a verdict derived from the reply.
+
+### Requirement: Never substitute the calling session for a failed review
+When a review times out, fails, or produces no report, the plugin SHALL return the failure together with an instruction not to review the changes in the calling session, because that session is not restricted to reading.
+
+#### Scenario: The review times out
+- **WHEN** the review exceeds its time limit and is stopped
+- **THEN** the tool result names the timeout, lists the inputs it was going to cover, and tells the calling session to report the failure instead of reviewing itself.

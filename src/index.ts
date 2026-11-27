@@ -1,9 +1,19 @@
 import { Plugin } from "@opencode/plugin";
 import { changedDefinitionLocations, definitionReferences, untracedDefinitions } from "./changed-definitions.js";
+import type { TracedDefinition } from "./changed-definitions.js";
 import { addedCommentLocations, unaddressedComments } from "./comment-lines.js";
-import { findFlowEntryPoints, flowPrompt, flowVerdict, traceLine } from "./flow-review.js";
+import type { AddedComment } from "./comment-lines.js";
+import {
+  composeFlowReport,
+  findFlowEntryPoints,
+  flowPrompt,
+  flowRepairPrompt,
+  flowVerdict,
+  repairNeeded,
+  traceLine,
+} from "./flow-review.js";
 import { GUARD_MESSAGE, reviewToolViolation } from "./review-guard.js";
-import { abortedReviewResult, delay, errorMessage, REVIEW_TIMEOUT_MS } from "./review-limits.js";
+import { abortedReviewResult, delay, emptyReviewResult, errorMessage, REVIEW_TIMEOUT_MS } from "./review-limits.js";
 import { reviewPrompt } from "./review-prompt.js";
 import { selectChanges } from "./review-selection.js";
 import type { ReviewInput } from "./review-selection.js";
@@ -28,6 +38,65 @@ function flowInput(input: unknown): string | undefined {
   if (typeof input !== "object" || input === null) return undefined;
   const flow = (input as { flow?: unknown }).flow;
   return typeof flow === "string" && flow !== "" ? flow : undefined;
+}
+
+function completeDiffReport(
+  report: string,
+  commentLines: readonly AddedComment[],
+  tracedDefinitions: readonly TracedDefinition[],
+): string {
+  const unaddressed = unaddressedComments(report, commentLines);
+  const untraced = untracedDefinitions(report, tracedDefinitions);
+  let content = report;
+  if (unaddressed.length > 0) {
+    content += `\n\nAdded comments the reviewer did not address:\n${unaddressed
+      .map((comment) => `- ${comment.path}:${comment.line}`)
+      .join("\n")}`;
+  }
+  if (untraced.length > 0) {
+    content += "\n\nChanged definitions the reviewer did not trace:";
+    for (const entry of untraced) {
+      content += `\n- ${entry.definition.name} at ${entry.definition.path}:${entry.definition.line}, reference not cited:`;
+      for (const reference of entry.references) {
+        content += `\n  - ${reference.path}:${reference.line}`;
+      }
+    }
+  }
+  return content;
+}
+
+async function finishFlowReport(
+  ctx: Plugin.Context,
+  sessionID: string,
+  startedAt: number,
+  report: string,
+): Promise<string> {
+  let verdictSource = report;
+  let body = report;
+  if (repairNeeded(flowVerdict(report), 0)) {
+    const remaining = REVIEW_TIMEOUT_MS - (Date.now() - startedAt);
+    if (remaining > 0) {
+      const answer = async (text: string): Promise<string> => {
+        await ctx.session.prompt({ sessionID, text });
+        await ctx.session.wait({ sessionID });
+        return finalAssistantText(await ctx.session.context({ sessionID }));
+      };
+      const repair = answer(flowRepairPrompt());
+      const repairTimedOut = await Promise.race([repair.then(() => false), delay(remaining).then(() => true)]);
+      if (repairTimedOut) {
+        await ctx.session.interrupt({ sessionID }).catch(() => undefined);
+      } else {
+        const repairText = await repair;
+        if (repairText !== "") {
+          verdictSource = repairText;
+          body = composeFlowReport(report, repairText);
+        }
+      }
+    }
+  }
+  const verdict = flowVerdict(verdictSource);
+  const line = traceLine(verdict);
+  return verdict === "undeclared" ? `${line}\n\n${body}\n\nThe trace cannot be counted as verified.` : `${line}\n\n${body}`;
 }
 
 export default Plugin.define({
@@ -63,52 +132,27 @@ export default Plugin.define({
           const flow = flowInput(input);
           let child: CreatedSession | undefined;
           let inputs: readonly ReviewInput[] = [];
+          const startedAt = Date.now();
           try {
             let prompt: string;
-            let complete: (report: string) => string;
+            let commentLines: readonly AddedComment[] = [];
+            let tracedDefinitions: readonly TracedDefinition[] = [];
             if (flow === undefined) {
               inputs = (await selectChanges(ctx.location.directory)).inputs;
               if (inputs.length === 0) {
                 return { content: "Nothing to review: there are no staged, unstaged, or untracked changes." };
               }
-              const commentLines = inputs.flatMap((input) =>
+              commentLines = inputs.flatMap((input) =>
                 input.patch === null ? [] : addedCommentLocations(input.path, input.patch),
               );
               const changedDefinitions = inputs.flatMap((input) =>
                 input.patch === null ? [] : changedDefinitionLocations(input.path, input.patch),
               );
-              const tracedDefinitions = await definitionReferences(ctx.location.directory, changedDefinitions);
+              tracedDefinitions = await definitionReferences(ctx.location.directory, changedDefinitions);
               prompt = reviewPrompt(inputs, commentLines, tracedDefinitions);
-              complete = (report) => {
-                const unaddressed = unaddressedComments(report, commentLines);
-                const untraced = untracedDefinitions(report, tracedDefinitions);
-                let content = report;
-                if (unaddressed.length > 0) {
-                  content += `\n\nAdded comments the reviewer did not address:\n${unaddressed
-                    .map((comment) => `- ${comment.path}:${comment.line}`)
-                    .join("\n")}`;
-                }
-                if (untraced.length > 0) {
-                  content += "\n\nChanged definitions the reviewer did not trace:";
-                  for (const entry of untraced) {
-                    content += `\n- ${entry.definition.name} at ${entry.definition.path}:${entry.definition.line}, reference not cited:`;
-                    for (const reference of entry.references) {
-                      content += `\n  - ${reference.path}:${reference.line}`;
-                    }
-                  }
-                }
-                return content;
-              };
             } else {
               const candidates = await findFlowEntryPoints(ctx.location.directory, flow);
               prompt = flowPrompt(flow, candidates);
-              complete = (report) => {
-                const verdict = flowVerdict(report);
-                const line = traceLine(verdict);
-                return verdict === "undeclared"
-                  ? `${line}\n\n${report}\n\nThe trace cannot be counted as verified.`
-                  : `${line}\n\n${report}`;
-              };
             }
             const created = await ctx.session.create({
               parentID: context.sessionID,
@@ -122,11 +166,13 @@ export default Plugin.define({
             });
             child = created;
             guarded.add(created.id);
-            const review = (async (): Promise<string> => {
-              await ctx.session.prompt({ sessionID: created.id, text: prompt });
+            const startedAt = Date.now();
+            const answer = async (text: string): Promise<string> => {
+              await ctx.session.prompt({ sessionID: created.id, text });
               await ctx.session.wait({ sessionID: created.id });
               return finalAssistantText(await ctx.session.context({ sessionID: created.id }));
-            })();
+            };
+            const review = answer(prompt);
             const timedOut = await Promise.race([
               review.then(() => false),
               delay(REVIEW_TIMEOUT_MS).then(() => true),
@@ -137,9 +183,11 @@ export default Plugin.define({
               return abortedReviewResult(`Review timed out after ${REVIEW_TIMEOUT_MS} ms and was stopped.`, inputs);
             }
             const text = await review;
-            const report =
-              text === "" ? "Review produced no report. Check that a model is configured for this location." : text;
-            return { content: complete(report) };
+            if (text === "") return emptyReviewResult();
+            if (flow !== undefined) {
+              return { content: await finishFlowReport(ctx, created.id, startedAt, text) };
+            }
+            return { content: completeDiffReport(text, commentLines, tracedDefinitions) };
           } catch (error) {
             return abortedReviewResult(`Review failed: ${errorMessage(error)}`, inputs);
           } finally {

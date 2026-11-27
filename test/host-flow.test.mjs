@@ -27,9 +27,10 @@ function childEnv(cwd) {
   return env;
 }
 
-async function run(args, cwd) {
+async function run(t, args, cwd) {
   return new Promise((resolve) => {
-    const child = spawn("opencode", args, { cwd, env: childEnv(cwd) });
+    const child = spawn("opencode", args, { cwd, env: childEnv(cwd), signal: t.signal });
+    child.on("error", () => {});
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk) => (stdout += chunk));
@@ -116,15 +117,18 @@ async function fixture() {
   return { root, checkout };
 }
 
-const options = { timeout: 420_000, skip: model === undefined ? "LOCAL_REVIEWER_LIVE_MODEL is not set" : false };
+// EXTERNAL: the plugin's own review budget is 600000 ms and observed flow tool calls take up to 240000 ms, so the live flow test allows 480000 ms.
+const FLOW_TEST_TIMEOUT_MS = 480_000;
+const options = { timeout: FLOW_TEST_TIMEOUT_MS, skip: model === undefined ? "LOCAL_REVIEWER_LIVE_MODEL is not set" : false };
 
 test(
   "a live flow review traces the named behavior across both files",
   options,
-  async () => {
+  async (t) => {
     const { root, checkout } = await fixture();
     try {
       const result = await run(
+        t,
         [
           "run",
           "--standalone",
@@ -160,8 +164,10 @@ test(
       const report = reviewText(events);
       assert.match(report, /queue\.py:\d+/, "the trace does not cite the entry file queue.py");
       assert.match(report, /jobs\.py:\d+/, "the trace does not cite the writer file jobs.py");
-      assert.match(report, /Trace: (complete|partial|the reviewer did not declare its handoffs)/);
-      console.log(`flow evidence: traceLine=${(report.match(/Trace: [^\n]+/) ?? ["missing"])[0]}`);
+      assert.match(report, /Trace: (complete|partial)/);
+      const trace = (report.match(/Trace: [^\n]+/) ?? ["missing"])[0];
+      const tail = report.trimEnd().slice(-240).replace(/\n/g, " | ");
+      console.log(`flow evidence: traceLine=${trace} tail=${tail}`);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

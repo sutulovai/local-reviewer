@@ -169,3 +169,30 @@ export function flowVerdict(report: string): FlowVerdict {
   if (verified !== null && citations(verified).length > 0) return "traced";
   return "undeclared";
 }
+
+export const MAX_FLOW_REPAIRS = 1;
+
+export function repairNeeded(verdict: FlowVerdict, repairsSoFar: number): boolean {
+  return verdict === "undeclared" && repairsSoFar < MAX_FLOW_REPAIRS;
+}
+
+export function flowRepairPrompt(): string {
+  return [
+    "Your previous reply did not declare its handoffs under the two required headings, so the trace cannot be counted as verified.",
+    "Reply with only the two sections below, in this order, and nothing else.",
+    `Under a "## ${VERIFIED_HANDOFFS_HEADING}" heading, list every handoff you relied on, citing the path:line on both sides that connects them.`,
+    `Under a "## ${UNRESOLVED_HANDOFFS_HEADING}" heading, list every handoff you could not connect, with what you looked for.`,
+  ].join("\n");
+}
+
+export function composeFlowReport(original: string, repair: string): string {
+  const sections: string[] = [];
+  for (const heading of [VERIFIED_HANDOFFS_HEADING, UNRESOLVED_HANDOFFS_HEADING]) {
+    const body = sectionUnder(repair, heading);
+    if (body === null) continue;
+    const trimmed = body.trim();
+    sections.push(trimmed === "" ? `## ${heading}` : `## ${heading}\n${trimmed}`);
+  }
+  if (sections.length === 0) return original;
+  return [original, ...sections].join("\n\n");
+}
