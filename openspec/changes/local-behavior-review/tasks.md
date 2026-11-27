@@ -12,5 +12,9 @@
 - [x] Report a changed decision that affects an unchanged caller. Reject a candidate when a downstream guard prevents the alleged impact.
 - [x] Trace a named flow across a handoff. Distinguish evidence of the final result from a missing consumer.
 - [x] Run the implemented reviewer against both blinded localized-export revisions and record separate outcomes.
+- [ ] Shard a large diff by entry point: one restricted child session per group of inputs that share a changed definition or directory, a bounded number in parallel, one merged report with duplicates removed, and a pass over references that cross groups. Compare against the single-reviewer result on the same diff.
+- [ ] Decide the fate of the shape repair turn: it removed no issue in two observed firings. Keep it only if a targeted variant measurably helps; otherwise remove it.
+
+The trial campaign for real repositories is described in `.agents/skills/review-quality/references/trial-campaign.md`; its series B and E are not started.
 
 The synthetic fixture and contributor checks are prerequisites, not evidence that any product slice is complete.

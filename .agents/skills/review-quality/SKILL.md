@@ -13,6 +13,8 @@ Run `python3 -B scripts/check.py` from the project root. For the public localize
 
 ## Score (coordinator)
 
+For trials on real repositories (history pairs, change types, adversarial inputs, size curves) follow the [trial campaign](references/trial-campaign.md). Run it through an orchestrator on an inexpensive model; the coordinator reads its compact report and verifies the decisive trials.
+
 Pipe a run's output through `node scripts/score_case.mjs <faulty|fixed> < report.txt`; it prints a JSON verdict with `revision`, `pass`, the matched evidence lines, the finding count from the `Review:` summary line, and the `Trace:` verdict. The checker is textual: validate it against known-good and known-bad reports ([test/eval.test.mjs](../../../test/eval.test.mjs) covers four; the recorded CLI outcomes are in the [case notes](../../../evals/cache-identity/README.md)) before trusting a verdict on a real run.
 
 Collect both original reports before revealing the assignment; compare cited locations and causal claims to actual source. Score each arm, then combine:
