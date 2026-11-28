@@ -29,3 +29,7 @@ No data or interface migration: new facts module, two extra optional prompt and 
 ## Open Questions
 
 None.
+
+## Measured effect
+
+On the reverted lint fix the command was named in 2 of 5 runs after this change, against 2 of 5 and 3 of 5 before it: no gain on that diff. The three misses judged the removed backoffice lint script an intended removal and did not reach the violations in the other application. The plugin's fact block lists the commands defined in changed files only, so the failing command, defined in a file the diff does not touch, is not among them. The change is kept for what it does give: the reviewer answers for every listed command, controls invent none (0 of 4), the appended list names a command the report skipped, and seeded command cases hold at 3 of 3.

@@ -9,4 +9,4 @@
 - [x] State the extraction, the prompt block, and the appended list in REVIEW-REFERENCE.md.
 - [x] Run `npm test`, `npm run build`, `python3 -B scripts/check.py`, and `openspec validate --all --strict`.
   235 tests pass; build clean; check.py passes; openspec validate --all --strict passes.
-- [ ] Measure on the reverted lint fix, five runs, against 3 of 5.
+- [x] Measure on the reverted lint fix, five runs: 2 of 5 named the failing command, against 2 of 5 and 3 of 5 before this change. The change did not raise detection on that diff; controls stayed clean (0 of 4 invented commands) and three seeded command cases stayed at 3 of 3.
