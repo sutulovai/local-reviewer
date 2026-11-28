@@ -4,6 +4,8 @@ import type { TracedDefinition } from "./changed-definitions.js";
 import type { ChangedDefinition, DefinitionReference } from "./changed-definitions.js";
 import { untracedDefinitions } from "./changed-definitions.js";
 import { MAX_TOTAL_PATCH_CHARS, patchesOverBudget } from "./review-prompt.js";
+import type { ProjectCommandFacts } from "./project-commands.js";
+import { unmentionedCommands } from "./project-commands.js";
 import { composeShapedReport, numberedFindings } from "./report-shape.js";
 import type { ReviewInput } from "./review-selection.js";
 
@@ -150,6 +152,7 @@ export function composeDiffResult(
   reviewedBy: string,
   batches = 1,
   sizeLimited?: ReadonlySet<string>,
+  commands?: ProjectCommandFacts,
 ): string {
   const unaddressed = unaddressedComments(report, commentLines);
   const untraced = untracedDefinitions(report, tracedDefinitions);
@@ -172,6 +175,14 @@ export function composeDiffResult(
   const claims = unusedCodeClaims(report, tracedDefinitions);
   if (claims.length > 0) {
     content += `\n\n${UNUSED_CODE_CLAIMS_HEADING}:\n${cappedEntries(claims.map(claimLine)).join("\n")}`;
+  }
+  if (commands !== undefined) {
+    const unmentioned = unmentionedCommands(report, commands);
+    if (unmentioned.length > 0) {
+      content += `\n\nProject commands the report did not mention:\n${cappedEntries(
+        unmentioned.map((fact) => `- ${fact.command} (defined in ${fact.where})`),
+      ).join("\n")}`;
+    }
   }
   if (excluded.length > 0) {
     content += `\n\nExcluded inputs (not reviewed):\n${cappedEntries(

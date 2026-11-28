@@ -1,6 +1,8 @@
 import type { TracedDefinition } from "./changed-definitions.js";
 import type { AddedComment } from "./comment-lines.js";
 import { candidateLimitComments } from "./comment-lines.js";
+import type { ProjectCommandFacts } from "./project-commands.js";
+import { cappedConfigFiles } from "./project-commands.js";
 import type { ReviewBatch } from "./review-batches.js";
 import { NOT_FINDINGS_HEADING_TEXT, NOT_VERIFIED_HEADING_TEXT } from "./report-shape.js";
 import type { ReviewInput } from "./review-selection.js";
@@ -34,6 +36,7 @@ const REPORT_RULES = [
   "- Number every finding in one sequence from 1 across the whole review, without restarting between groups of work.",
   "- Each finding with path, line, trigger (the condition that fires the defect), expected behavior, and actual behavior, stated in one or two sentences.",
   `- A finding states behavior that is wrong for a concrete caller or input: name the caller or input and the wrong outcome it receives. A command the project defines (build, lint, test, migration) that fails after the change is also a finding: name the command and the file that makes it fail. A statement of correct behavior, a hardening idea with no current wrong outcome, or a style remark is not a finding: put it under a "## ${NOT_FINDINGS_HEADING_TEXT}" heading and never number it.`,
+  "- State for each command the project defines (build, lint, type check, test, migration) whether the change can make it fail; report a finding naming the command and the file when it can.",
   "- Follow affected callers and consumers outside the diff when needed to establish impact, and cite the evidence you found.",
   `- End the report with a "## ${NOT_VERIFIED_HEADING_TEXT}" heading listing what you could not verify and why; do not present unverifiable claims as findings.`,
   "- Also report, with path and line, every comment the change adds that does not say why it exists (a workaround, an external-system constraint, an invariant, or an incident reference); phrase each such finding as a comment without a stated reason. Do not report comments that do say why.",
@@ -82,6 +85,25 @@ function definitionsBlock(definitions: readonly TracedDefinition[]): string[] {
   return lines;
 }
 
+const COMMAND_FACTS_EMPTY: ProjectCommandFacts = { commands: [], configFiles: [] };
+
+export function commandsBlock(facts: ProjectCommandFacts): string[] {
+  if (facts.commands.length === 0 && facts.configFiles.length === 0) return [];
+  const lines = ["", "Project commands (facts from the changed files):"];
+  for (const command of facts.commands) {
+    lines.push(`- ${command.command} (defined in ${command.where})`);
+  }
+  if (facts.configFiles.length > 0) {
+    lines.push(`Changed build or configuration files: ${cappedConfigFiles(facts.configFiles).join(", ")}`);
+  }
+  if (facts.commands.length === 0) {
+    lines.push("The commands themselves were not read; state whether the change can make the commands that read these files fail.");
+  } else {
+    lines.push("For each listed command, state in the report whether this change can make it fail.");
+  }
+  return lines;
+}
+
 function excludedBlock(excluded: readonly ReviewInput[]): string[] {
   if (excluded.length === 0) return [];
   return [
@@ -104,6 +126,7 @@ export function reviewPrompt(
   inputs: readonly ReviewInput[],
   commentLines: readonly AddedComment[],
   definitions: readonly TracedDefinition[],
+  commands: ProjectCommandFacts = COMMAND_FACTS_EMPTY,
 ): string {
   const omitted = patchesOverBudget(inputs, MAX_TOTAL_PATCH_CHARS);
   const reviewed = inputs.filter((input): input is ReviewInput & { excluded: null } => input.excluded === null);
@@ -120,6 +143,7 @@ export function reviewPrompt(
   lines.push(...commentLinesBlock(commentLines));
   lines.push(...limitCandidatesBlock(candidateLimitComments(commentLines)));
   lines.push(...definitionsBlock(definitions));
+  lines.push(...commandsBlock(commands));
   lines.push(...excludedBlock(excluded));
   lines.push("", ...REPORT_RULES);
   return lines.join("\n");
@@ -132,6 +156,7 @@ export function batchReviewPrompt(
   commentLines: readonly AddedComment[],
   definitions: readonly TracedDefinition[],
   excluded: readonly ReviewInput[],
+  commands: ProjectCommandFacts = COMMAND_FACTS_EMPTY,
 ): string {
   const paths = new Set(batch.inputs.map((input) => input.path));
   const lines = [
@@ -160,6 +185,7 @@ export function batchReviewPrompt(
   lines.push(...commentLinesBlock(batchComments));
   lines.push(...limitCandidatesBlock(candidateLimitComments(batchComments)));
   lines.push(...definitionsBlock(definitions.filter((entry) => paths.has(entry.definition.path))));
+  lines.push(...commandsBlock(commands));
   lines.push(...excludedBlock(excluded));
   lines.push("", ...REPORT_RULES);
   return lines.join("\n");

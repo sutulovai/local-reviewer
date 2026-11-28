@@ -80,3 +80,32 @@ test("the prompts require a failed read to be reported with what exists instead"
   assert.ok(reviewPrompt([], [], []).includes(rule));
   assert.ok(batchReviewPrompt({ name: "a", inputs: [], context: [], omitted: new Set() }, 1, 1, [], [], []).includes(rule));
 });
+
+const LINT_FACTS = {
+  commands: [{ command: "npm run lint", where: "frontend/app/package.json scripts" }],
+  configFiles: ["frontend/app/eslint.config.mjs"],
+};
+
+test("both prompts carry the command facts and the rule to state each command's effect", () => {
+  const rule = "State for each command the project defines (build, lint, type check, test, migration) whether the change can make it fail";
+  const diff = reviewPrompt([], [], [], LINT_FACTS);
+  assert.ok(diff.includes(rule));
+  assert.ok(diff.includes("Project commands (facts from the changed files):"));
+  assert.ok(diff.includes("- npm run lint (defined in frontend/app/package.json scripts)"));
+  assert.ok(diff.includes("Changed build or configuration files: frontend/app/eslint.config.mjs"));
+  assert.ok(diff.includes("For each listed command, state in the report whether this change can make it fail."));
+  const batchPrompt = batchReviewPrompt(batch(["src/a.ts"]), 1, 2, [], [], [], LINT_FACTS);
+  assert.ok(batchPrompt.includes(rule));
+  assert.ok(batchPrompt.includes("- npm run lint (defined in frontend/app/package.json scripts)"));
+});
+
+test("the prompt says the commands themselves were not read when no command definition is changed", () => {
+  const prompt = reviewPrompt([], [], [], { commands: [], configFiles: ["eslint.config.mjs"] });
+  assert.ok(prompt.includes("The commands themselves were not read"));
+  assert.equal(prompt.includes("For each listed command"), false);
+});
+
+test("the prompts have no command block when no command definition or configuration file changed", () => {
+  const prompt = reviewPrompt([], [], [], { commands: [], configFiles: [] });
+  assert.equal(prompt.includes("Project commands"), false);
+});

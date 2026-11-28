@@ -433,3 +433,85 @@ test("claim lines cap at twenty entries", () => {
   assert.equal(list.split("\n").filter((line) => line.startsWith("- Finding ")).length, 20);
   assert.ok(list.includes("- … and 2 more not shown."));
 });
+
+const COMMAND_FACTS = {
+  commands: [
+    { command: "npm run lint", where: "frontend/app/package.json scripts" },
+    { command: "npm run test", where: "frontend/app/package.json scripts" },
+  ],
+  configFiles: ["frontend/app/eslint.config.mjs"],
+};
+
+function commandList(composed) {
+  const start = composed.indexOf("Project commands the report did not mention:");
+  const excludedAt = composed.indexOf("Excluded inputs (not reviewed):");
+  return composed.slice(start, excludedAt === -1 ? undefined : excludedAt);
+}
+
+test("commands the report never mentions are appended under their own heading", () => {
+  const composed = composeDiffResult(
+    ONE_FINDING_REPORT,
+    [],
+    [],
+    [],
+    "Reviewed by p/m in a read-only session.",
+    1,
+    undefined,
+    COMMAND_FACTS,
+  );
+  assert.ok(composed.includes("Project commands the report did not mention:"));
+  assert.ok(commandList(composed).includes("- npm run lint (defined in frontend/app/package.json scripts)"));
+  assert.ok(commandList(composed).includes("- npm run test (defined in frontend/app/package.json scripts)"));
+});
+
+test("a command the report names is not appended", () => {
+  const composed = composeDiffResult(
+    ONE_FINDING_REPORT.replace("deadline guard", "lint script"),
+    [],
+    [],
+    [],
+    "Reviewed by p/m in a read-only session.",
+    1,
+    undefined,
+    COMMAND_FACTS,
+  );
+  assert.ok(commandList(composed).includes("- npm run lint") === false);
+  assert.ok(commandList(composed).includes("- npm run test"));
+});
+
+test("the unmentioned command list precedes the excluded list and caps at twenty entries", () => {
+  const many = Array.from({ length: 24 }, (_, index) => ({
+    command: `npm run job${index}`,
+    where: `package${index}.json scripts`,
+  }));
+  const composed = composeDiffResult(
+    ONE_FINDING_REPORT,
+    [],
+    [],
+    [input("blob.bin", null, { status: "untracked", excluded: "binary" })],
+    "Reviewed by p/m in a read-only session.",
+    1,
+    undefined,
+    { commands: many, configFiles: [] },
+  );
+  const excludedAt = composed.indexOf("Excluded inputs (not reviewed):");
+  const commandsAt = composed.indexOf("Project commands the report did not mention:");
+  assert.ok(commandsAt > 0 && commandsAt < excludedAt);
+  const shown = commandList(composed).split("\n").filter((line) => /^- npm run job\d+ /.test(line));
+  assert.equal(shown.length, 20);
+  assert.ok(commandList(composed).includes("- … and 4 more not shown."));
+});
+
+test("no command heading appears when the facts list no command", () => {
+  const composed = composeDiffResult(
+    ONE_FINDING_REPORT,
+    [],
+    [],
+    [],
+    "Reviewed by p/m in a read-only session.",
+    1,
+    undefined,
+    { commands: [], configFiles: ["eslint.config.mjs"] },
+  );
+  assert.equal(composed.includes("Project commands the report did not mention"), false);
+});
