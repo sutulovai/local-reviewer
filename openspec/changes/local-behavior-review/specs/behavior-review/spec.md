@@ -99,6 +99,10 @@ Each reported defect SHALL identify a triggering condition, expected and actual 
 - **THEN** that item appears under the notes heading and is not numbered as a finding
 - **AND** the finding count excludes every numbered item under the notes, handoff, and not-verified headings.
 
+#### Scenario: A command the project defines fails
+- **WHEN** the reviewed change makes a command the project defines fail, such as its build, lint, test or migration
+- **THEN** the reviewer reports one finding naming the command and the file that makes it fail.
+
 ### Requirement: Evaluate detection on paired revisions
 Evaluation SHALL use the same neutral review request on a faulty revision and its corrected counterpart. The acceptance record SHALL report whether the defect was found before the fix, whether it was incorrectly repeated after the fix, and which paths remained unresolved.
 

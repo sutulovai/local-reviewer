@@ -40,3 +40,9 @@ test("the batch prompt lists only the limit candidates of its own paths", () => 
   assert.ok(prompt.includes(`- ${LIMIT_COMMENT.path}:${LIMIT_COMMENT.line}: ${LIMIT_COMMENT.text}`));
   assert.equal(prompt.includes("src/other.ts:2"), false);
 });
+
+test("the diff prompts count a failing project command as a finding", () => {
+  const rule = "A command the project defines (build, lint, test, migration) that fails after the change is also a finding: name the command and the file that makes it fail";
+  assert.ok(reviewPrompt([], [], []).includes(rule));
+  assert.ok(batchReviewPrompt({ name: "a", inputs: [], context: [], omitted: new Set() }, 1, 1, [], [], []).includes(rule));
+});
