@@ -144,6 +144,24 @@ function acceptedLimits(report: string, commentLines: readonly AddedComment[]): 
   );
 }
 
+const SPEC_DISAGREEMENT = /\bspec(?:ification|s)?\b/i;
+
+export function limitsAgainstSpec(
+  report: string,
+  commentLines: readonly AddedComment[],
+): readonly AddedComment[] {
+  const findings = numberedFindings(report);
+  return candidateLimitComments(commentLines).filter((limit) =>
+    findings.some(
+      (finding) =>
+        finding.text.includes(`${limit.path}:${limit.line}`) && SPEC_DISAGREEMENT.test(finding.text),
+    ),
+  );
+}
+
+export const LIMIT_AGAINST_SPEC_LINE =
+  "- At least one documented limit was reported as a finding because it contradicts a requirement in the repository's specification.";
+
 export const COMMENTS_NOT_JUDGED_LINE = "Comments were not judged: the repository sets no rule for comments.";
 
 export function composeDiffResult(
@@ -160,6 +178,7 @@ export function composeDiffResult(
   const unaddressed = commentRule ? unaddressedComments(report, commentLines) : [];
   const untraced = untracedDefinitions(report, tracedDefinitions);
   const limits = acceptedLimits(report, commentLines);
+  const againstSpec = limitsAgainstSpec(report, commentLines);
   const excluded = inputs.filter((input) => input.excluded !== null);
   let content = report;
   if (!commentRule) {
@@ -170,10 +189,10 @@ export function composeDiffResult(
       unaddressed.map((comment) => `- ${comment.path}:${comment.line}`),
     ).join("\n")}`;
   }
-  if (limits.length > 0) {
-    content += `\n\n${DOCUMENTED_LIMITS_HEADING}:\n${cappedEntries(
-      limits.map((limit) => `- ${limit.path}:${limit.line}`),
-    ).join("\n")}`;
+  if (limits.length > 0 || againstSpec.length > 0) {
+    const entries = cappedEntries(limits.map((limit) => `- ${limit.path}:${limit.line}`));
+    const lines = againstSpec.length > 0 ? [...entries, LIMIT_AGAINST_SPEC_LINE] : entries;
+    content += `\n\n${DOCUMENTED_LIMITS_HEADING}:\n${lines.join("\n")}`;
   }
   if (untraced.length > 0) {
     content += `\n\nChanged definitions the reviewer did not trace:\n${cappedUntracedEntries(untraced).join("\n")}`;

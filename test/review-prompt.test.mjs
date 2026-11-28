@@ -144,6 +144,22 @@ test("with no comment rule the documented-limit candidates are still listed", ()
   assert.ok(prompt.includes(`- ${LIMIT_COMMENT.path}:${LIMIT_COMMENT.line}: ${LIMIT_COMMENT.text}`));
 });
 
+test("both prompts require one finding when a documented-limit candidate contradicts a spec", () => {
+  const required = [
+    "contradicts a requirement in the repository's specifications",
+    "the limit and the spec disagree and which of the two the change must update",
+    "citing the comment's path and line",
+    "do not then name that comment under the notes heading as a documented limit whose revisit condition is not met",
+  ];
+  const diffPrompt = reviewPrompt([], [LIMIT_COMMENT], []);
+  const batchPrompt = batchReviewPrompt(batch(["src/export.ts"]), 1, 2, [LIMIT_COMMENT], [], []);
+  const candidatesAt = diffPrompt.indexOf("Documented-limit candidates (facts from the diffs):");
+  for (const prompt of [diffPrompt, batchPrompt]) {
+    for (const part of required) assert.ok(prompt.includes(part));
+  }
+  assert.ok(diffPrompt.indexOf(required[0]) > candidatesAt);
+});
+
 test("the unchanged-definitions sentence is absent when every command comes from changed files", () => {
   const prompt = reviewPrompt([], [], [], LINT_FACTS);
   assert.equal(prompt.includes("although their definitions did not change"), false);

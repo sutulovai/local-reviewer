@@ -34,7 +34,7 @@ Recorded as open questions in the archived design.
 
 1. Decided 2026-11-28: the comment rule applies only where the repository's own instructions require a reason for comments; elsewhere comments are not judged and the result says so.
 2. Whether a review of many batches gets a limit on its whole running time. The limit is ten minutes per batch; 35 serial batches took 49 minutes.
-3. Whether a comment may override a spec that forbids the documented limit when the spec is not changed in the same diff.
+3. Decided 2026-11-28: the spec must stay current. A documented limit that contradicts a spec is reported as one finding saying which of the two the change must update; it is not listed as an accepted limit. Measured in series F before the rule (the bug was reported in 3 of 3 runs); the rule's own effect is measured in phase D.
 
 ## Known limits
 

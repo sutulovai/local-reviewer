@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { coverageCounts, coverageLine, composeDiffResult, unusedCodeClaims } = await import("../dist/review-coverage.js");
+const { coverageCounts, coverageLine, composeDiffResult, unusedCodeClaims, limitsAgainstSpec } = await import("../dist/review-coverage.js");
 
 function input(path, patch, extras = {}) {
   return { path, status: "unstaged", patch, content: null, excluded: null, ...extras };
@@ -312,6 +312,79 @@ test("documented limits cap at twenty entries", () => {
   const shown = limitList(composed).split("\n").filter((line) => /^- src\/limit\d+\.ts:5$/.test(line));
   assert.equal(shown.length, 20);
   assert.ok(limitList(composed).includes("- … and 4 more not shown."));
+});
+
+const LIMIT_VS_SPEC_LINE =
+  "- At least one documented limit was reported as a finding because it contradicts a requirement in the repository's specification.";
+
+const SPEC_CONTRADICTION_REPORT = [
+  "Review: one finding.",
+  "",
+  "## Findings",
+  "",
+  "1. src/export.ts:7 states a limit of 100 entries, but the spec at openspec/specs/export/spec.md:12 requires every export to keep all entries; the limit and the spec disagree, and the change must update the limit or the spec.",
+  "",
+  "## Not verified",
+  "",
+  "- Nothing else came up.",
+].join("\n");
+
+test("a limit reported against a spec is not listed as accepted and adds one line under the documented-limits list", () => {
+  const composed = composeDiffResult(SPEC_CONTRADICTION_REPORT, [LIMIT_COMMENT], [], [], "Reviewed by p/m in a read-only session.");
+  const list = limitList(composed);
+  assert.ok(list.includes(LIMIT_VS_SPEC_LINE));
+  assert.equal(list.split("\n").filter((line) => line === "- src/export.ts:7").length, 0);
+  assert.equal(composed.split(LIMIT_VS_SPEC_LINE).length - 1, 1);
+});
+
+test("a limit reported against a specification under that word also adds the line", () => {
+  const report = findingReport(
+    2,
+    "src/export.ts:7 caps entries at 100, but the specification requires keeping every entry; the change must update the limit or the specification.",
+  );
+  const composed = composeDiffResult(report, [LIMIT_COMMENT], [], [], "Reviewed by p/m in a read-only session.");
+  assert.ok(composed.includes(LIMIT_VS_SPEC_LINE));
+});
+
+test("a finding citing a limit without a spec mention adds no spec line", () => {
+  const composed = composeDiffResult(CONDITION_MET_REPORT, [LIMIT_COMMENT], [], [], "Reviewed by p/m in a read-only session.");
+  assert.equal(composed.includes(LIMIT_VS_SPEC_LINE), false);
+});
+
+test("a spec mention without a candidate citation adds no spec line", () => {
+  const report = findingReport(1, "The spec at openspec/specs/export/spec.md:12 forbids truncation, and src/jobs.ts:20 drops entries.");
+  const composed = composeDiffResult(report, [LIMIT_COMMENT], [], [], "Reviewed by p/m in a read-only session.");
+  assert.equal(composed.includes(LIMIT_VS_SPEC_LINE), false);
+});
+
+test("an unnumbered remark citing a limit and the spec adds no spec line", () => {
+  const report = [
+    "Review: no findings.",
+    "",
+    "## Notes (not findings)",
+    "",
+    "- src/export.ts:7 contradicts the spec at openspec/specs/export/spec.md:12.",
+    "",
+    "## Not verified",
+    "",
+    "- Nothing else came up.",
+  ].join("\n");
+  const composed = composeDiffResult(report, [LIMIT_COMMENT], [], [], "Reviewed by p/m in a read-only session.");
+  assert.equal(composed.includes(LIMIT_VS_SPEC_LINE), false);
+});
+
+test("limitsAgainstSpec counts only numbered findings that cite a candidate and name the spec", () => {
+  const plain = { path: "src/plain.ts", line: 2, text: "validate the input first" };
+  assert.deepEqual(limitsAgainstSpec(SPEC_CONTRADICTION_REPORT, [LIMIT_COMMENT]), [LIMIT_COMMENT]);
+  assert.deepEqual(limitsAgainstSpec(CONDITION_MET_REPORT, [LIMIT_COMMENT]), []);
+  assert.deepEqual(
+    limitsAgainstSpec(findingReport(1, "The spec at openspec/specs/export/spec.md:12 forbids truncation, and src/jobs.ts:20 drops entries."), [LIMIT_COMMENT]),
+    [],
+  );
+  assert.deepEqual(
+    limitsAgainstSpec(findingReport(1, "src/plain.ts:2 contradicts the spec at openspec/specs/a/spec.md:1."), [plain, LIMIT_COMMENT]),
+    [],
+  );
 });
 
 const CLAIM_DEFINITIONS = [

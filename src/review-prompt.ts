@@ -66,7 +66,7 @@ function limitCandidatesBlock(limits: readonly AddedComment[]): string[] {
     "",
     "Documented-limit candidates (facts from the diffs):",
     ...limits.map((limit) => `- ${limit.path}:${limit.line}: ${limit.text}`),
-    "Each of these comments states a limit of the code together with the condition under which the code must be revisited. For each one, search the repository for a caller or an input that meets that revisit condition. Report a finding only when you find one, and cite both that caller or input and the comment's path and line in the finding. When you find none, do not report the limit as a defect; name the comment under the notes heading as a documented limit whose revisit condition is not met.",
+    "Each of these comments states a limit of the code together with the condition under which the code must be revisited. For each one, search the repository for a caller or an input that meets that revisit condition. Report a finding only when you find one, and cite both that caller or input and the comment's path and line in the finding. When you find none, do not report the limit as a defect; name the comment under the notes heading as a documented limit whose revisit condition is not met. If a candidate contradicts a requirement in the repository's specifications, report one finding that states the limit and the spec disagree and which of the two the change must update, citing the comment's path and line and the spec requirement it contradicts; do not then name that comment under the notes heading as a documented limit whose revisit condition is not met.",
   ];
 }
 

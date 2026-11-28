@@ -125,15 +125,23 @@ Evaluation SHALL use the same neutral review request on a faulty revision and it
 - **AND** the corrected result passes only if it does not attribute that repaired defect to the corrected code.
 
 ### Requirement: Report unexplained comments added by a diff
-When reviewing a diff, the reviewer SHALL report each comment the change adds that does not name why the comment exists, as a finding with its path and line. The reviewer SHALL NOT report added comments that name a workaround, an external-system constraint, an invariant, or an incident.
+The plugin SHALL apply the comment rule only when an instruction file at the reviewed repository's root (`AGENTS.md`, `CLAUDE.md` or `GEMINI.md`) names comments and requires a reason for them. Under that rule the reviewer SHALL report each added comment that does not name why it exists, by path and line. Without such an instruction the plugin SHALL list no comment facts, ask for no comment finding, append no unaddressed list, and state in one line that comments were not judged.
 
 #### Scenario: An added untagged comment is reported
-- **WHEN** a patch adds a comment line that gives no reason for the comment to exist
+- **WHEN** an instruction file at the reviewed repository's root requires a reason for comments, and a patch adds a comment line that gives no reason for the comment to exist
 - **THEN** the reviewer reports a finding citing that comment's path and line.
 
 #### Scenario: An added comment names an invariant
-- **WHEN** a patch adds a comment stating an invariant the code must not break
+- **WHEN** such an instruction file is present and a patch adds a comment stating a workaround, an external-system constraint, an invariant or an incident reference
 - **THEN** the reviewer does not report that comment as a finding.
+
+#### Scenario: The repository sets no rule for comments
+- **WHEN** no instruction file at the reviewed repository's root requires a reason for comments
+- **THEN** the prompt lists no comment facts and asks for no comment findings, the result appends no list of unaddressed comments, and the result states in one line that comments were not judged because the repository sets no rule.
+
+#### Scenario: An instruction file mentions comments without requiring a reason
+- **WHEN** an instruction file at the reviewed repository's root names comments but requires no reason for them
+- **THEN** the plugin treats the rule as absent and the result states that comments were not judged.
 
 ### Requirement: Search the whole tree before reporting unused code
 Before reporting code as unused or dead, the reviewer SHALL search the whole repository for references, including tests, fixtures, configuration, and string or dynamic references.
@@ -147,7 +155,7 @@ Before reporting code as unused or dead, the reviewer SHALL search the whole rep
 - **THEN** the result appends those references, as `path:line`, against the claim and marks the claim as contradicted.
 
 ### Requirement: Do not report a documented limitation as a defect
-A comment counts as a documented limitation only when it names both a known limit of the code and the condition under which the code must be revisited. When a change contains such a comment, the reviewer SHALL NOT report the named limit as a defect. When the reviewer can show that the revisit condition is already met in this repository, it SHALL report that as a finding.
+A comment counts as a documented limitation only when it names both a known limit of the code and the condition under which the code must be revisited. The reviewer SHALL NOT report the named limit as a defect, SHALL report it as a finding when the revisit condition is already met in the repository, and SHALL report one finding when the limit contradicts a requirement in the repository's specifications.
 
 #### Scenario: A limit below its revisit condition
 - **WHEN** a change adds a comment naming a limit and a load threshold that no caller in the repository reaches
@@ -160,6 +168,12 @@ A comment counts as a documented limitation only when it names both a known limi
 #### Scenario: The result records a limit the reviewer accepted
 - **WHEN** the reviewer decides that no caller or input in the repository meets the revisit condition of a candidate limit comment
 - **THEN** the result lists that comment as a documented limit, with its path and line, under its own heading.
+
+#### Scenario: A limit contradicts a specification requirement
+- **WHEN** a documented-limit candidate contradicts a requirement in the repository's specifications
+- **THEN** the reviewer reports one finding stating that the limit and the spec disagree and which of the two the change must update
+- **AND** the comment is not listed as a documented limit whose condition is not met
+- **AND** the result adds one line under the documented-limits list.
 
 ### Requirement: Shape of the report
 The report SHALL open with a one-line verdict, SHALL number every finding across the whole review in one sequence without restarting between groups of work, and SHALL end with a list of what was not verified and why. Each finding SHALL be stated in one or two sentences with `path:line`. A finding in the security category SHALL be written in full prose covering trigger, consequence, and fix.
