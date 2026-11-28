@@ -9,4 +9,4 @@
 - [x] State the extraction, the prompt sentence, and the mention rule in REVIEW-REFERENCE.md.
 - [x] Run `npm test`, `npm run build`, `python3 -B scripts/check.py`, and `openspec validate --all --strict`.
   245 tests pass (3 skipped live-host tests); build clean; check.py passes; openspec validate --all --strict passes.
-- [ ] Measure on the reverted lint fix, five runs, against 2 of 5.
+- [x] Measure on the reverted lint fix, seven runs: 5 of 7 named the failing command, against 2 of 5, 3 of 5 and 2 of 5 before. One series of seven runs does not separate a real gain from run-to-run spread; the earlier series pooled 7 of 15.

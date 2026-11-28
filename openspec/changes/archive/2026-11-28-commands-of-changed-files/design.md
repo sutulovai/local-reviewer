@@ -29,3 +29,8 @@ One extra parameter on `projectCommandFacts`, awaited at its single caller in `s
 ## Open Questions
 
 None.
+
+
+## Measured effect
+
+Seven identical runs on the reverted lint fix named the failing command in 5, against 7 of 15 pooled over three earlier series. The two misses judged the application's code comment-only and its lint configuration untouched, which is the same wrong claim as before: the empty catch blocks the change created violate a rule that forbids them. Controls and the seeded case stayed clean. A side effect to remove: the appended list of commands the report did not mention names development commands (`test:watch`, `preview`) that a diff cannot make fail, so the list shows an item in most runs.

@@ -13,7 +13,7 @@ Measured on a small model, one run being one observation. Full reports are kept 
 | The result states its coverage | Every diff result opens with a computed coverage line |
 | Known defects are named on real history | 15 of 18 faulty runs across nine pairs; none of 18 fixed runs repeated the bug |
 | Known defects are named on seeded cases | 28 of 28, eight languages |
-| A failing project command is reported | 12 of 12 on seeded cases; 2 of 5, 3 of 5 and 2 of 5 on one real reverted lint fix in three series, so on a real diff it is found about half the time |
+| A failing project command is reported | 12 of 12 on seeded cases; 2 of 5, 3 of 5 and 2 of 5 on one real reverted lint fix in three series, then 5 of 7 once the reviewer was shown the commands defined in unchanged files |
 | Findings on unfamiliar repositories hold | 13 of 14 confirmed against the code on two repositories never reviewed before; none refuted |
 | A secret is reported without its value | 8 of 8 across two series; value absent from every result |
 | Batching widens coverage | A 438-path diff: 6 paths cited by one session, 52 to 69 by batches |
