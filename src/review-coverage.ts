@@ -58,6 +58,34 @@ export function coverageLine(counts: CoverageCounts, batches = 1): string {
   return `Coverage: ${counts.total} changed path${plural(counts.total)}, ${counts.offered} offered with ${counts.offered === 1 ? "its" : "their"} patch, ${counts.withoutPatch} listed without one${reasons}. ${batches} ${batches === 1 ? "batch" : "batches"}.`;
 }
 
+export const MAX_APPENDED_ENTRIES = 20;
+
+function cappedEntries(entries: readonly string[]): readonly string[] {
+  if (entries.length <= MAX_APPENDED_ENTRIES) return entries;
+  return [
+    ...entries.slice(0, MAX_APPENDED_ENTRIES),
+    `- … and ${entries.length - MAX_APPENDED_ENTRIES} more not shown.`,
+  ];
+}
+
+function cappedUntracedEntries(untraced: readonly TracedDefinition[]): readonly string[] {
+  const lines: string[] = [];
+  let shown = 0;
+  let hidden = 0;
+  for (const entry of untraced) {
+    const remaining = MAX_APPENDED_ENTRIES - shown;
+    const take = remaining <= 0 ? [] : entry.references.slice(0, remaining);
+    if (take.length > 0) {
+      lines.push(`- ${entry.definition.name} at ${entry.definition.path}:${entry.definition.line}, reference not cited:`);
+      for (const reference of take) lines.push(`  - ${reference.path}:${reference.line}`);
+      shown += take.length;
+    }
+    hidden += entry.references.length - take.length;
+  }
+  if (hidden > 0) lines.push(`  … and ${hidden} more not shown.`);
+  return lines;
+}
+
 export function composeDiffResult(
   report: string,
   commentLines: readonly AddedComment[],
@@ -72,24 +100,17 @@ export function composeDiffResult(
   const excluded = inputs.filter((input) => input.excluded !== null);
   let content = report;
   if (unaddressed.length > 0) {
-    content += `\n\nAdded comments the reviewer did not address:\n${unaddressed
-      .map((comment) => `- ${comment.path}:${comment.line}`)
-      .join("\n")}`;
+    content += `\n\nAdded comments the reviewer did not address:\n${cappedEntries(
+      unaddressed.map((comment) => `- ${comment.path}:${comment.line}`),
+    ).join("\n")}`;
   }
   if (untraced.length > 0) {
-    content += "\n\nChanged definitions the reviewer did not trace:";
-    for (const entry of untraced) {
-      content += `\n- ${entry.definition.name} at ${entry.definition.path}:${entry.definition.line}, reference not cited:`;
-      for (const reference of entry.references) {
-        content += `\n  - ${reference.path}:${reference.line}`;
-      }
-    }
+    content += `\n\nChanged definitions the reviewer did not trace:\n${cappedUntracedEntries(untraced).join("\n")}`;
   }
   if (excluded.length > 0) {
-    content += "\n\nExcluded inputs (not reviewed):";
-    for (const input of excluded) {
-      content += `\n- ${input.path} (${input.status}): ${input.excluded}`;
-    }
+    content += `\n\nExcluded inputs (not reviewed):\n${cappedEntries(
+      excluded.map((input) => `- ${input.path} (${input.status}): ${input.excluded}`),
+    ).join("\n")}`;
   }
   return `${coverageLine(coverageCounts(inputs, MAX_TOTAL_PATCH_CHARS, sizeLimited), batches)}\n${composeShapedReport(content)}\n\n${reviewedBy}`;
 }

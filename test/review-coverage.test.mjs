@@ -155,4 +155,64 @@ test("appended lists follow the reviewer's report and keep every item", () => {
   assert.ok(composed.includes("- runJob at src/offered.ts:20, reference not cited:"));
   assert.ok(composed.includes("- src/other.ts:3"));
   assert.ok(composed.includes("- blob.bin (untracked): binary"));
+  assert.ok(!composed.includes("not shown."));
+});
+
+function commentList(composed) {
+  return composed.slice(composed.indexOf("Added comments the reviewer did not address:"));
+}
+
+function untracedList(composed) {
+  const start = composed.indexOf("Changed definitions the reviewer did not trace:");
+  const excludedAt = composed.indexOf("Excluded inputs (not reviewed):");
+  return composed.slice(start, excludedAt === -1 ? undefined : excludedAt);
+}
+
+function excludedList(composed) {
+  return composed.slice(composed.indexOf("Excluded inputs (not reviewed):"));
+}
+
+test("appended lists cap at twenty entries and state how many more were not shown", () => {
+  const comments = Array.from({ length: 25 }, (_, index) => ({ path: `src/c${index}.ts`, line: 5 }));
+  const composed = composeDiffResult(ONE_FINDING_REPORT, comments, [], [], "Reviewed by p/m in a read-only session.");
+  const shown = commentList(composed).split("\n").filter((line) => /^- src\/c\d+\.ts:5$/.test(line));
+  assert.equal(shown.length, 20);
+  assert.ok(commentList(composed).includes("- … and 5 more not shown."));
+});
+
+test("untraced references cap at twenty entries across definition groups", () => {
+  const references = (prefix, count) =>
+    Array.from({ length: count }, (_, index) => ({ path: `${prefix}${index}.ts`, line: 9 }));
+  const traced = [
+    { definition: { path: "src/d.ts", name: "runJob", line: 20 }, references: references("src/r", 15) },
+    { definition: { path: "src/e.ts", name: "loadModel", line: 30 }, references: references("src/s", 10) },
+  ];
+  const composed = composeDiffResult(ONE_FINDING_REPORT, [], traced, [], "Reviewed by p/m in a read-only session.");
+  const list = untracedList(composed);
+  assert.equal(list.split("\n").filter((line) => line.startsWith("  - src/r")).length, 15);
+  assert.equal(list.split("\n").filter((line) => line.startsWith("  - src/s")).length, 5);
+  assert.ok(list.includes("  … and 5 more not shown."));
+});
+
+test("a definition group past the cap shows no header line", () => {
+  const references = (prefix, count) =>
+    Array.from({ length: count }, (_, index) => ({ path: `${prefix}${index}.ts`, line: 9 }));
+  const traced = [
+    { definition: { path: "src/d.ts", name: "runJob", line: 20 }, references: references("src/r", 25) },
+    { definition: { path: "src/e.ts", name: "loadModel", line: 30 }, references: references("src/s", 3) },
+  ];
+  const composed = composeDiffResult(ONE_FINDING_REPORT, [], traced, [], "Reviewed by p/m in a read-only session.");
+  const list = untracedList(composed);
+  assert.ok(list.includes("- loadModel at src/e.ts:30") === false);
+  assert.ok(list.includes("… and 8 more not shown."));
+});
+
+test("excluded inputs cap at twenty entries", () => {
+  const excluded = Array.from({ length: 22 }, (_, index) =>
+    input(`blob${index}.bin`, null, { status: "untracked", excluded: "binary" }),
+  );
+  const composed = composeDiffResult(ONE_FINDING_REPORT, [], [], excluded, "Reviewed by p/m in a read-only session.");
+  const shown = excludedList(composed).split("\n").filter((line) => /^- blob\d+\.bin \(untracked\): binary$/.test(line));
+  assert.equal(shown.length, 20);
+  assert.ok(excludedList(composed).includes("- … and 2 more not shown."));
 });

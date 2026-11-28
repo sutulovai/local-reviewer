@@ -216,13 +216,33 @@ function entryPointsOf(
   return [...names].sort(byPath);
 }
 
-function batchName(paths: readonly string[], entryPoints: readonly string[]): string {
-  if (entryPoints.length > 0) {
-    const head = entryPoints.slice(0, 5).join(", ");
-    return entryPoints.length > 5 ? `${head} and ${entryPoints.length - 5} more` : head;
-  }
+function batchName(paths: readonly string[]): string {
+  if (paths.length === 0) return "top-level files";
   const directory = commonDirectory(paths);
-  return directory === "" ? "top-level files" : directory;
+  if (directory !== "") return capName(directory);
+  const tops = [...new Set(paths.map((path) => path.split("/")[0] ?? ""))].sort(byPath);
+  const head = tops.slice(0, 3).join(" + ");
+  return capName(tops.length > 3 ? `${head} + ${tops.length - 3} more` : head);
+}
+
+const MAX_BATCH_NAME_CHARS = 60;
+
+function capName(name: string): string {
+  return name.length > MAX_BATCH_NAME_CHARS ? `${name.slice(0, MAX_BATCH_NAME_CHARS - 1)}…` : name;
+}
+
+function uniqueBatchNames(pathGroups: readonly (readonly string[])[]): readonly string[] {
+  const ordered = pathGroups
+    .map((paths, index) => ({ index, base: batchName(paths), first: paths[0] ?? "" }))
+    .sort((a, b) => a.first.localeCompare(b.first));
+  const used = new Map<string, number>();
+  const names = new Array<string>(pathGroups.length);
+  for (const entry of ordered) {
+    const seen = used.get(entry.base) ?? 0;
+    used.set(entry.base, seen + 1);
+    names[entry.index] = seen === 0 ? entry.base : `${entry.base} #${seen + 1}`;
+  }
+  return names;
 }
 
 function buildContext(
@@ -273,10 +293,9 @@ export function planBatches(
   }
   const paths = candidates.map((input) => input.path);
   if (groupSize(paths, patchChars) <= limit) {
-    const entryPoints = entryPointsOf(paths, traced, changedPaths);
     return {
       batches: [
-        { name: batchName(paths, entryPoints), inputs: candidates, context: [], omitted: new Set<string>() },
+        { name: batchName(paths), inputs: candidates, context: [], omitted: new Set<string>() },
       ],
     };
   }
@@ -295,7 +314,8 @@ export function planBatches(
   named.forEach((group, index) => {
     for (const path of group.paths) batchOfPath.set(path, index);
   });
-  const batches = named.map((group) => {
+  const names = uniqueBatchNames(named.map((group) => group.paths));
+  const batches = named.map((group, index) => {
     const omitted = new Set<string>(
       group.paths.length === 1 && group.paths.length > 0 && (patchChars.get(group.paths[0] ?? "") ?? 0) > limit
         ? [group.paths[0] ?? ""]
@@ -307,7 +327,7 @@ export function planBatches(
     );
     const context = buildContext(group.paths, traced, batchOfPath, patchText, limit - included);
     return {
-      name: batchName(group.paths, group.entryPoints),
+      name: names[index] ?? "",
       inputs: candidates.filter((input) => group.paths.includes(input.path)),
       context,
       omitted,
@@ -317,13 +337,14 @@ export function planBatches(
 }
 
 export function mergeBatchResults(outcomes: readonly BatchOutcome[]): string {
-  const sections: string[] = [];
+  const findingLines: string[] = [];
+  const batchSections: string[] = [];
   const seenCitations = new Set<string>();
   let nextNumber = 0;
   let verdict = "";
   for (const outcome of outcomes) {
     if (outcome.report === null || outcome.report.trim() === "") {
-      sections.push(
+      batchSections.push(
         [
           `## Batch: ${outcome.name} (not reviewed)`,
           "",
@@ -337,7 +358,6 @@ export function mergeBatchResults(outcomes: readonly BatchOutcome[]): string {
     }
     const parts = batchReportParts(outcome.report);
     if (verdict === "" && parts.verdict !== "") verdict = parts.verdict;
-    const lines = [`## Batch: ${outcome.name}`, ""];
     const seenBefore = new Set(seenCitations);
     for (const finding of parts.findings) {
       const citation = findingCitation(finding.text);
@@ -347,8 +367,9 @@ export function mergeBatchResults(outcomes: readonly BatchOutcome[]): string {
       }
       nextNumber += 1;
       const [first, ...rest] = finding.text.split("\n");
-      lines.push(`${nextNumber}. ${first ?? ""}`, ...rest);
+      findingLines.push(`${nextNumber}. [${outcome.name}] ${first ?? ""}`, ...rest);
     }
+    const lines = [`## Batch: ${outcome.name}`, ""];
     for (const line of parts.other) lines.push(line);
     if (parts.notes.length > 0) {
       lines.push("", `${NOT_FINDINGS_HEADING_TEXT}:`, "", ...parts.notes);
@@ -359,8 +380,9 @@ export function mergeBatchResults(outcomes: readonly BatchOutcome[]): string {
       "",
       ...(parts.notVerified.length > 0 ? parts.notVerified : ["- The reviewer stated nothing for this batch."]),
     );
-    sections.push(lines.join("\n"));
+    batchSections.push(lines.join("\n"));
   }
   const head = verdict !== "" ? verdict : `The review ran in ${outcomes.length} batches; the findings follow.`;
-  return [head, "", sections.join("\n\n")].join("\n");
+  const findingsSection = ["## Findings", "", ...(findingLines.length > 0 ? findingLines : ["None."])].join("\n");
+  return [head, "", findingsSection, "", batchSections.join("\n\n")].join("\n");
 }

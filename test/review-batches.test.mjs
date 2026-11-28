@@ -108,14 +108,45 @@ test("a single path above the limit is its own batch with the patch omitted", ()
   assert.deepEqual([...(hugeBatch?.omitted ?? [])], ["huge.ts"]);
 });
 
-test("entry-point batches come first and are named by their entry points", () => {
+test("entry-point batches come first and are named by their directory", () => {
   const big = "x".repeat(MIN_MERGE_CHARS + 1);
   const inputs = [input("src/q/util.ts", "x".repeat(100)), input("src/p/handler.ts", big)];
   const definitions = [traced("src/p/handler.ts", "handleRequest", [{ path: "unchanged.ts", line: 5 }])];
   const plan = planBatches(inputs, definitions, MIN_MERGE_CHARS + 100);
   assert.deepEqual(batchPaths(plan), [["src/p/handler.ts"], ["src/q/util.ts"]]);
-  assert.equal(plan.batches[0]?.name, "handleRequest");
+  assert.equal(plan.batches[0]?.name, "src/p");
   assert.equal(plan.batches[1]?.name, "src/q");
+});
+
+test("a batch spanning top-level directories is named by them", () => {
+  const plan = planBatches([input("a.ts", "x".repeat(100)), input("b/c.ts", "x".repeat(100))], [], 500);
+  assert.equal(plan.batches[0]?.name, "a.ts + b");
+});
+
+test("a batch spanning more than three top-level directories is named by three and a count", () => {
+  const inputs = ["a/x.ts", "b/y.ts", "c/z.ts", "d/w.ts", "e/v.ts"].map((path) => input(path, "x".repeat(10)));
+  const plan = planBatches(inputs, [], 1000);
+  assert.equal(plan.batches.length, 1);
+  assert.equal(plan.batches[0]?.name, "a + b + c + 2 more");
+});
+
+test("a batch name is capped at about sixty characters", () => {
+  const deep = "backend/audio-generator/src/main/java/com/sutulovai/lingadingo/audiogenerator/render/Worker.java";
+  const plan = planBatches([input(deep, "x".repeat(600))], [], 500);
+  assert.ok((plan.batches[0]?.name.length ?? 0) <= 60, plan.batches[0]?.name);
+  assert.ok(plan.batches[0]?.name.endsWith("…"), plan.batches[0]?.name);
+});
+
+test("two batches with the same directory name get a counter suffix in path order", () => {
+  const plan = planBatches(
+    [input("src/big/one.ts", "x".repeat(600)), input("src/big/two.ts", "x".repeat(600)), input("small.ts", "x".repeat(100))],
+    [],
+    500,
+  );
+  const byPath = new Map(plan.batches.map((batch) => [batch.inputs[0]?.path, batch.name]));
+  assert.equal(byPath.get("src/big/one.ts"), "src/big");
+  assert.equal(byPath.get("src/big/two.ts"), "src/big #2");
+  assert.equal(byPath.get("small.ts"), "small.ts");
 });
 
 test("planning is deterministic on shuffled input", () => {
@@ -191,10 +222,43 @@ const BATCH_TWO_REPORT = [
 
 function findingNumbers(merged, citations) {
   const wanted = new Set(citations);
-  return [...merged.matchAll(/^(\d+)\. (src\/[a-z]+\.ts:\d+)/gm)]
+  return [...merged.matchAll(/^(\d+)\. \[[^\]]+\] (src\/[a-z]+\.ts:\d+)/gm)]
     .filter((match) => wanted.has(match[2]))
     .map((match) => Number.parseInt(match[1], 10));
 }
+
+test("findings of every batch come before the batch notes and not-verified lists", () => {
+  const merged = mergeBatchResults([
+    { name: "src/a", paths: ["src/a.ts"], report: BATCH_ONE_REPORT },
+    { name: "src/c", paths: ["src/c.ts"], report: BATCH_TWO_REPORT },
+  ]);
+  const findingsAt = merged.indexOf("## Findings");
+  const firstBatchAt = merged.indexOf("## Batch: src/a");
+  const notesAt = merged.indexOf("Notes (not findings)");
+  const notVerifiedAt = merged.indexOf("Did not run the integration test");
+  assert.ok(findingsAt !== -1);
+  assert.ok(firstBatchAt > findingsAt);
+  assert.ok(notesAt > firstBatchAt);
+  assert.ok(notVerifiedAt > notesAt);
+  assert.ok(merged.indexOf("2. [src/a] src/b.ts:6") < firstBatchAt);
+});
+
+test("every finding is prefixed with its batch name under one findings section", () => {
+  const merged = mergeBatchResults([
+    { name: "src/a", paths: ["src/a.ts"], report: BATCH_ONE_REPORT },
+    { name: "src/c", paths: ["src/c.ts"], report: BATCH_TWO_REPORT },
+  ]);
+  assert.ok(merged.includes("1. [src/a] src/a.ts:5 removes the deadline guard"));
+  assert.ok(merged.includes("2. [src/a] src/b.ts:6 retries a cancelled request"));
+  assert.ok(merged.includes("3. [src/c] src/c.ts:7 passes the raw response"));
+});
+
+test("a merge with no findings states so under the findings heading", () => {
+  const merged = mergeBatchResults([{ name: "src/a", paths: ["src/a.ts"], report: "All checked paths behave correctly." }]);
+  const findingsAt = merged.indexOf("## Findings");
+  assert.ok(findingsAt !== -1);
+  assert.ok(merged.slice(findingsAt).includes("None."));
+});
 
 test("a failed batch is named with its paths and the other batches are still returned", () => {
   const merged = mergeBatchResults([
@@ -215,7 +279,7 @@ test("mergeBatchResults renumbers into one sequence and keeps a duplicate findin
     { name: "src/c", paths: ["src/c.ts"], report: BATCH_TWO_REPORT },
   ]);
   const wanted = ["src/a.ts:5", "src/b.ts:6", "src/c.ts:7"];
-  const pairs = [...merged.matchAll(/^(\d+)\. (src\/[a-z]+\.ts:\d+)/gm)]
+  const pairs = [...merged.matchAll(/^(\d+)\. \[[^\]]+\] (src\/[a-z]+\.ts:\d+)/gm)]
     .filter((match) => wanted.includes(match[2]))
     .map((match) => [match[2], Number.parseInt(match[1], 10)]);
   assert.deepEqual(pairs, [
@@ -244,7 +308,9 @@ test("two findings in one batch that cite the same line are both kept", () => {
     "- Nothing else came up.",
   ].join("\n");
   const merged = mergeBatchResults([{ name: "src/a", paths: ["src/a.ts"], report }]);
-  const numbers = [...merged.matchAll(/^(\d+)\. `src\/a\.ts:5`/gm)].map((match) => Number.parseInt(match[1], 10));
+  const numbers = [...merged.matchAll(/^(\d+)\. \[src\/a\] `src\/a\.ts:5`/gm)].map((match) =>
+    Number.parseInt(match[1], 10),
+  );
   assert.deepEqual(numbers, [1, 2]);
 });
 

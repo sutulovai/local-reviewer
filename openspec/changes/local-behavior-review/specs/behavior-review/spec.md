@@ -37,6 +37,10 @@ The plugin SHALL account for staged, unstaged, and non-ignored untracked changes
 - **WHEN** one batch times out or ends without a report
 - **THEN** the result names that batch and its paths as not reviewed, and the findings of the other batches are still returned.
 
+#### Scenario: Findings of all batches precede the batch lists
+- **WHEN** the batch results are merged into one result
+- **THEN** every batch's findings appear under one findings section that precedes every per-batch notes and not-verified list.
+
 ### Requirement: The result states its coverage
 
 The plugin SHALL compute, from the selected inputs and not from the reviewer's text, a coverage line at the top of every diff result. It SHALL state the number of changed paths, how many were offered with their patch, how many were listed without a patch and for which reason, and the number of batches. Lists the plugin appends SHALL follow the reviewer's report under their own headings.
