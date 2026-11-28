@@ -109,3 +109,26 @@ test("the prompts have no command block when no command definition or configurat
   const prompt = reviewPrompt([], [], [], { commands: [], configFiles: [] });
   assert.equal(prompt.includes("Project commands"), false);
 });
+
+const UNCHANGED_FACTS = {
+  commands: [
+    { command: "npm run dev", where: "frontend/backoffice/package.json scripts" },
+    { command: "npm run lint", where: "frontend/app/package.json (unchanged)" },
+  ],
+  configFiles: ["frontend/backoffice/eslint.config.mjs"],
+};
+
+test("both prompts state that unchanged definitions still read the changed files", () => {
+  const rule = "These commands read the changed files although their definitions did not change; state for each whether the change can make it fail.";
+  const diff = reviewPrompt([], [], [], UNCHANGED_FACTS);
+  assert.ok(diff.includes("Project commands (facts from the changed and unchanged definition files):"));
+  assert.ok(diff.indexOf(rule) > diff.indexOf("- npm run lint (defined in frontend/app/package.json (unchanged))"));
+  const batchPrompt = batchReviewPrompt(batch(["src/a.ts"]), 1, 2, [], [], [], UNCHANGED_FACTS);
+  assert.ok(batchPrompt.includes(rule));
+});
+
+test("the unchanged-definitions sentence is absent when every command comes from changed files", () => {
+  const prompt = reviewPrompt([], [], [], LINT_FACTS);
+  assert.equal(prompt.includes("although their definitions did not change"), false);
+  assert.ok(prompt.includes("Project commands (facts from the changed files):"));
+});

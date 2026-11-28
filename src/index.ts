@@ -14,6 +14,7 @@ import {
 } from "./flow-review.js";
 import { GUARD_MESSAGE, reviewToolViolation } from "./review-guard.js";
 import { projectCommandFacts } from "./project-commands.js";
+import type { ProjectCommandFacts } from "./project-commands.js";
 import { abortedReviewResult, delay, emptyReviewResult, errorMessage, REVIEW_TIMEOUT_MS } from "./review-limits.js";
 import { batchConcurrency, mergeBatchResults, planBatches } from "./review-batches.js";
 import type { ReviewBatch } from "./review-batches.js";
@@ -205,13 +206,13 @@ export default Plugin.define({
             let prompt: string;
             let commentLines: readonly AddedComment[] = [];
             let tracedDefinitions: readonly TracedDefinition[] = [];
-            let commands = projectCommandFacts([]);
+            let commands: ProjectCommandFacts = { commands: [], configFiles: [] };
             if (flow === undefined) {
               inputs = (await selectChanges(ctx.location.directory)).inputs;
               if (inputs.length === 0) {
                 return { content: "Nothing to review: there are no staged, unstaged, or untracked changes." };
               }
-              commands = projectCommandFacts(inputs);
+              commands = await projectCommandFacts(inputs, ctx.location.directory);
               commentLines = inputs.flatMap((input) =>
                 input.patch === null ? [] : addedCommentLocations(input.path, input.patch),
               );

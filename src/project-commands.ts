@@ -1,3 +1,5 @@
+import fs from "node:fs/promises";
+import path from "node:path";
 import type { ReviewInput } from "./review-selection.js";
 
 export interface ProjectCommandFact {
@@ -109,7 +111,99 @@ function setupCfgScripts(content: string): readonly NamedEntry[] {
 
 const MAX_PROMPT_CONFIG_FILES = 20;
 
-export function projectCommandFacts(inputs: readonly ReviewInput[]): ProjectCommandFacts {
+const PARSED_DEFINITION_BASENAMES = ["package.json", "makefile", "pyproject.toml", "setup.cfg"];
+
+function isDefinitionFile(file: string): boolean {
+  return BUILD_BASENAMES.has(basename(file));
+}
+
+function toPosix(relative: string): string {
+  return relative.split(path.sep).join("/");
+}
+
+async function nearestDefinitionDirectory(
+  rootDirectory: string,
+  file: string,
+): Promise<{ directory: string; names: readonly string[] } | null> {
+  const absolute = path.resolve(rootDirectory, file);
+  const relative = path.relative(rootDirectory, absolute);
+  if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) return null;
+  if (relative.split(path.sep).includes("node_modules")) return null;
+  let current = path.dirname(absolute);
+  for (;;) {
+    const names = await fs.readdir(current).catch(() => [] as string[]);
+    if (names.some((name) => BUILD_BASENAMES.has(name.toLowerCase()))) return { directory: current, names };
+    if (current === rootDirectory) return null;
+    const parent = path.dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
+}
+
+async function unchangedCommandsFromDirectory(
+  rootDirectory: string,
+  winner: { directory: string; names: readonly string[] },
+  changedPaths: ReadonlySet<string>,
+): Promise<readonly ProjectCommandFact[]> {
+  const facts: ProjectCommandFact[] = [];
+  for (const base of PARSED_DEFINITION_BASENAMES) {
+    const name = winner.names.find((entry) => entry.toLowerCase() === base);
+    if (name === undefined) continue;
+    const file = toPosix(path.relative(rootDirectory, path.join(winner.directory, name)));
+    if (changedPaths.has(file)) continue;
+    const content = await fs.readFile(path.join(winner.directory, name), "utf8").catch(() => null);
+    if (content === null) continue;
+    if (base === "package.json") {
+      for (const script of npmScripts(file, content)) {
+        facts.push({ command: script.command, where: `${file} (unchanged)` });
+      }
+    }
+    if (base === "makefile") {
+      for (const target of makeTargets(content)) {
+        facts.push({ command: `make ${target}`, where: `${file} (unchanged)` });
+      }
+    }
+    if (base === "pyproject.toml") {
+      for (const entry of pyprojectScripts(content)) {
+        facts.push({ command: entry.name, where: `${file} (unchanged)` });
+      }
+    }
+    if (base === "setup.cfg") {
+      for (const entry of setupCfgScripts(content)) {
+        facts.push({ command: entry.name, where: `${file} (unchanged)` });
+      }
+    }
+  }
+  return facts;
+}
+
+async function unchangedDefinitionCommands(
+  inputs: readonly ReviewInput[],
+  directory: string,
+): Promise<readonly ProjectCommandFact[]> {
+  const rootDirectory = path.resolve(directory);
+  const changedPaths = new Set(inputs.map((input) => input.path));
+  const winners = new Map<string, { directory: string; names: readonly string[] }>();
+  for (const file of inputs.map((input) => input.path).sort((a, b) => a.localeCompare(b))) {
+    if (isDefinitionFile(file)) continue;
+    const winner = await nearestDefinitionDirectory(rootDirectory, file);
+    if (winner === null) continue;
+    const key = toPosix(path.relative(rootDirectory, winner.directory));
+    if (!winners.has(key)) winners.set(key, winner);
+  }
+  const facts: ProjectCommandFact[] = [];
+  for (const key of [...winners.keys()].sort((a, b) => a.localeCompare(b))) {
+    const winner = winners.get(key);
+    if (winner === undefined) continue;
+    facts.push(...(await unchangedCommandsFromDirectory(rootDirectory, winner, changedPaths)));
+  }
+  return facts;
+}
+
+export async function projectCommandFacts(
+  inputs: readonly ReviewInput[],
+  directory: string,
+): Promise<ProjectCommandFacts> {
   const commands: ProjectCommandFact[] = [];
   const configFiles: string[] = [];
   for (const file of inputs.map((input) => input.path).sort((a, b) => a.localeCompare(b))) {
@@ -135,12 +229,14 @@ export function projectCommandFacts(inputs: readonly ReviewInput[]): ProjectComm
       commands.push({ command: file, where: "a changed script under scripts/" });
     }
   }
+  commands.push(...(await unchangedDefinitionCommands(inputs, directory)));
   return { commands, configFiles };
 }
 
-function mentions(text: string, name: string): boolean {
+function mentions(text: string, name: string, afterSlash = false): boolean {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?<![\\w$@/-])${escaped}(?![\\w$-])`).test(text);
+  const blockedBefore = afterSlash ? "[\\w$@-]" : "[\\w$@/-]";
+  return new RegExp(`(?<!${blockedBefore})${escaped}(?![\\w$-])`).test(text);
 }
 
 function commandName(fact: ProjectCommandFact): string {
@@ -154,6 +250,10 @@ export function unmentionedCommands(
   facts: ProjectCommandFacts,
 ): readonly ProjectCommandFact[] {
   return facts.commands.filter((fact) => {
+    if (fact.command.includes("/")) {
+      const script = fact.command.split("/").pop() ?? fact.command;
+      return !mentions(report, fact.command) && !mentions(report, script, true);
+    }
     const name = commandName(fact);
     return !mentions(report, fact.command) && !mentions(report, name);
   });

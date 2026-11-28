@@ -89,9 +89,20 @@ const COMMAND_FACTS_EMPTY: ProjectCommandFacts = { commands: [], configFiles: []
 
 export function commandsBlock(facts: ProjectCommandFacts): string[] {
   if (facts.commands.length === 0 && facts.configFiles.length === 0) return [];
-  const lines = ["", "Project commands (facts from the changed files):"];
+  const unchangedDefinitions = facts.commands.some((command) => command.where.endsWith(" (unchanged)"));
+  const lines = [
+    "",
+    unchangedDefinitions
+      ? "Project commands (facts from the changed and unchanged definition files):"
+      : "Project commands (facts from the changed files):",
+  ];
   for (const command of facts.commands) {
     lines.push(`- ${command.command} (defined in ${command.where})`);
+  }
+  if (unchangedDefinitions) {
+    lines.push(
+      "These commands read the changed files although their definitions did not change; state for each whether the change can make it fail.",
+    );
   }
   if (facts.configFiles.length > 0) {
     lines.push(`Changed build or configuration files: ${cappedConfigFiles(facts.configFiles).join(", ")}`);
