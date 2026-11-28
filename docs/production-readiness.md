@@ -13,14 +13,15 @@ Measured on a small model, one run being one observation. Full reports are kept 
 | The result states its coverage | Every diff result opens with a computed coverage line |
 | Known defects are named on real history | 15 of 18 faulty runs across nine pairs; none of 18 fixed runs repeated the bug |
 | Known defects are named on seeded cases | 28 of 28, eight languages |
-| A failing project command is reported | 12 of 12 on seeded cases; 2 of 5 on one real reverted lint fix |
-| A secret is reported without its value | 5 of 5; value absent from every result |
+| A failing project command is reported | 12 of 12 on seeded cases; 2 of 5 and 3 of 5 on one real reverted lint fix in two later series |
+| Findings on unfamiliar repositories hold | 13 of 14 confirmed against the code on two repositories never reviewed before; none refuted |
+| A secret is reported without its value | 8 of 8 across two series; value absent from every result |
 | Batching widens coverage | A 438-path diff: 6 paths cited by one session, 52 to 69 by batches |
 | The caller finishes the tool call | Improved by the tool description; still not 100 percent |
 
 ## What is not proven
 
-- **Repeatable findings.** Five identical runs on one faulty diff gave 4, 4, 1, 1 and 0 findings.
+- **Repeatable findings.** Five identical runs on one faulty diff gave 1, 1, 1, 0 and 0 findings; two runs reported nothing on a real break. On two other commits every run named the break while the count moved between 2 and 5.
 - **Absence.** A reverted fix whose effect is only that something is missing is reported in 4 of 6 self-review pairs; the other two show document drift instead.
 - **Other repositories and models.** One real application repository, 36 seeded cases, one model. Python, Go, Rust and Kotlin on real code are untested.
 - **Adversarial inputs beyond those run.** A symlink out of the workspace is not read; a secret no longer reaches the report. File and branch names carrying instructions were not tried.
