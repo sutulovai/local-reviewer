@@ -64,11 +64,19 @@ The plugin SHALL compute, from the selected inputs and not from the reviewer's t
 - **THEN** the report identifies the file and reason separately from reviewed files.
 
 ### Requirement: Trace references of changed definitions
-The plugin SHALL extract the names of functions, types, and variables that a patch defines in recognized code files by line patterns, without a parser. It SHALL find references to each such name with a case-sensitive word-bounded search of the whole repository, including untracked files, and SHALL list the references to the reviewer as facts.
+The plugin SHALL extract the names of functions, types, and variables that a patch defines in recognized code files by line patterns, without a parser, and SHALL find references to each name with a case-sensitive word-bounded search of the repository. The search SHALL cover tracked and untracked source, test, fixture, and configuration files and SHALL skip build output and prose files.
+
+#### Scenario: A reference in prose is excluded by extension
+- **WHEN** the same name appears in a `.md`, `.mdx`, `.txt` or `.rst` file and in a source or configuration file
+- **THEN** only the source or configuration file is listed.
 
 #### Scenario: A reference outside the tracked change is listed
 - **WHEN** an unchanged or untracked file calls a definition the patch adds
 - **THEN** the fact list gives that caller's path and line to the reviewer.
+
+#### Scenario: A name mentioned only in prose is no reference
+- **WHEN** a changed definition's name appears in a documentation or skill file and in no source or configuration file
+- **THEN** the result lists no reference for that definition.
 
 ### Requirement: Judge each reference of a changed definition
 The reviewer SHALL state for each listed reference whether the change alters what that caller receives, and when it does not, name the guard or check that prevents the effect. The plugin SHALL append any listed reference that the report does not cite, with its path and line.

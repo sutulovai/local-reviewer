@@ -40,7 +40,7 @@ Recorded as open questions in the archived design.
 - A commit made during a review is not detected.
 - The shell guard blocks every shell command in the project while any review runs.
 - The calling session is not restricted: it may start reviewing on its own, or run code, instead of calling the tool.
-- Reference search is a word-bounded name match: dynamic references are invisible, same-named definitions produce false references.
+- Reference search is a word-bounded name match over non-prose files: dynamic references are invisible, and a name shared with a definition or string in another source or configuration file produces false references.
 - Batch names come from directories; a batch split inside one directory gets a numeric suffix.
 
 ## Next work, in order

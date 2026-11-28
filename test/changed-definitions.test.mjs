@@ -193,6 +193,36 @@ test("finds unchanged references across files and skips non-word hits and node_m
   }
 });
 
+test("prose files are not searched for references, source and configuration files are", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "local-reviewer-defs-"));
+  try {
+    const git = (...args) => execFileSync("git", args, { cwd: root, env: GIT_ENV, encoding: "utf8" });
+    git("init", "--template=", "-q", "-b", "main");
+    await writeFile(path.join(root, "calc.py"), "def investigate(amount):\n    return amount\n");
+    await writeFile(path.join(root, "plan.md"), "We investigate the refund flow.\n");
+    await mkdir(path.join(root, "src"));
+    await writeFile(path.join(root, "src", "notes.md"), "investigate again tomorrow\n");
+    await writeFile(path.join(root, "config.json"), '{"handler": "investigate"}\n');
+    await writeFile(path.join(root, "settings.yaml"), "handler: investigate\n");
+    git("add", "--", "calc.py", "plan.md", "src/notes.md", "config.json", "settings.yaml");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "-m", "Base");
+    await writeFile(path.join(root, "untracked.py"), "investigate(1)\n");
+    const traced = await definitionReferences(root, [{ path: "calc.py", name: "investigate", line: 1 }]);
+    assert.deepEqual(traced, [
+      {
+        definition: { path: "calc.py", name: "investigate", line: 1 },
+        references: [
+          { path: "config.json", line: 1 },
+          { path: "settings.yaml", line: 1 },
+          { path: "untracked.py", line: 1 },
+        ],
+      },
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("a name with no matches yields no references", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "local-reviewer-defs-"));
   try {

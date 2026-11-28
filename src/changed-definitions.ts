@@ -14,6 +14,10 @@ const GIT_ENV = {
 
 export const MAX_REFERENCES_PER_DEFINITION = 20;
 
+const PROSE_EXTENSIONS = [".md", ".mdx", ".txt", ".rst"];
+
+const PROSE_PATHSPECS = PROSE_EXTENSIONS.map((extension) => `:(exclude)*${extension}`);
+
 export interface ChangedDefinition {
   readonly path: string;
   readonly name: string;
@@ -129,7 +133,7 @@ async function grepReferences(directory: string, name: string): Promise<readonly
   try {
     ({ stdout } = await run(
       "git",
-      ["--no-optional-locks", "grep", "--untracked", "-I", "-n", "-w", "-F", "--", name],
+      ["--no-optional-locks", "grep", "--untracked", "-I", "-n", "-w", "-F", "-e", name, "--", ".", ...PROSE_PATHSPECS],
       { cwd: directory, env: GIT_ENV, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
     ));
   } catch (error) {
