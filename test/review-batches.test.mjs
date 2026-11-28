@@ -230,6 +230,24 @@ test("mergeBatchResults renumbers into one sequence and keeps a duplicate findin
   assert.ok(merged.includes("the stored value format is correct"));
 });
 
+test("two findings in one batch that cite the same line are both kept", () => {
+  const report = [
+    "Review: two defects found.",
+    "",
+    "## Findings",
+    "",
+    "1. `src/a.ts:5` drops the deadline guard, so a stalled request never rejects.",
+    "2. `src/a.ts:5` also logs the caller's input, so a secret reaches the log.",
+    "",
+    "## Not verified",
+    "",
+    "- Nothing else came up.",
+  ].join("\n");
+  const merged = mergeBatchResults([{ name: "src/a", paths: ["src/a.ts"], report }]);
+  const numbers = [...merged.matchAll(/^(\d+)\. `src\/a\.ts:5`/gm)].map((match) => Number.parseInt(match[1], 10));
+  assert.deepEqual(numbers, [1, 2]);
+});
+
 test("a batch report without a not-verified section still renders one", () => {
   const merged = mergeBatchResults([
     { name: "src/a", paths: ["src/a.ts"], report: "All checked paths behave correctly." },

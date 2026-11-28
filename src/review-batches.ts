@@ -338,10 +338,11 @@ export function mergeBatchResults(outcomes: readonly BatchOutcome[]): string {
     const parts = batchReportParts(outcome.report);
     if (verdict === "" && parts.verdict !== "") verdict = parts.verdict;
     const lines = [`## Batch: ${outcome.name}`, ""];
+    const seenBefore = new Set(seenCitations);
     for (const finding of parts.findings) {
       const citation = findingCitation(finding.text);
       if (citation !== null) {
-        if (seenCitations.has(citation)) continue;
+        if (seenBefore.has(citation)) continue;
         seenCitations.add(citation);
       }
       nextNumber += 1;
