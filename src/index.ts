@@ -115,7 +115,7 @@ async function runBatchReview(
   } finally {
     if (child !== undefined) {
       guarded.delete(child.id);
-      await ctx.session.remove({ sessionID: child.id });
+      await ctx.session.remove({ sessionID: child.id }).catch(() => undefined);
     }
   }
 }
@@ -307,7 +307,7 @@ export default Plugin.define({
           } finally {
             if (child !== undefined) {
               guarded.delete(child.id);
-              await ctx.session.remove({ sessionID: child.id });
+              await ctx.session.remove({ sessionID: child.id }).catch(() => undefined);
             }
           }
         },

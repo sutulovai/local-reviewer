@@ -56,3 +56,13 @@ test("runBatchPool keeps at most three sessions in flight by default and returns
   assert.deepEqual(outcomes, batches.map(() => "report"));
   assert.equal(fake.peak() <= 3, true);
 });
+
+test("a batch result is returned even when the child session cannot be removed", async () => {
+  const fake = fakeCtx("report");
+  fake.ctx.session.remove = async () => {
+    throw new Error("session already gone");
+  };
+  const outcomes = await runBatchPool(fake.ctx, new Set(), "parent", undefined, [batch("a")], ["p-a"], {});
+  assert.equal(outcomes.length, 1);
+  assert.equal(outcomes[0], "report");
+});
