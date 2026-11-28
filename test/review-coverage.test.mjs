@@ -216,3 +216,84 @@ test("excluded inputs cap at twenty entries", () => {
   assert.equal(shown.length, 20);
   assert.ok(excludedList(composed).includes("- … and 2 more not shown."));
 });
+
+const LIMIT_COMMENT = {
+  path: "src/export.ts",
+  line: 7,
+  text: "known limitation: at most 100 entries; revisit when the UI supports pagination",
+};
+
+function limitList(composed) {
+  return composed.slice(composed.indexOf("Documented limits not reported as defects:"));
+}
+
+const CONDITION_MET_REPORT = [
+  "Review: one defect found.",
+  "",
+  "## Findings",
+  "",
+  "1. src/export.ts:7 states a limit of 100 entries, but the load script at src/load.ts:40 pushes 500 entries, so the revisit condition is met and exports silently truncate.",
+  "",
+  "## Not verified",
+  "",
+  "- Nothing else came up.",
+].join("\n");
+
+const CONDITION_NOT_MET_REPORT = [
+  "Review: no defects found.",
+  "",
+  "## Notes (not findings)",
+  "",
+  "- src/export.ts:7 is a documented limit whose revisit condition is not met: no caller pushes more than 100 entries.",
+  "",
+  "## Not verified",
+  "",
+  "- Nothing else came up.",
+].join("\n");
+
+test("a candidate limit cited in a finding is not listed as an accepted limit", () => {
+  const composed = composeDiffResult(CONDITION_MET_REPORT, [LIMIT_COMMENT], [], [], "Reviewed by p/m in a read-only session.");
+  assert.equal(composed.includes("Documented limits not reported as defects"), false);
+});
+
+test("a candidate limit the reviewer accepted is listed with its path and line", () => {
+  const composed = composeDiffResult(CONDITION_NOT_MET_REPORT, [LIMIT_COMMENT], [], [], "Reviewed by p/m in a read-only session.");
+  const limitsAt = composed.indexOf("Documented limits not reported as defects:");
+  const notesAt = composed.indexOf("## Notes (not findings)");
+  assert.ok(limitsAt > notesAt);
+  assert.ok(limitList(composed).includes("- src/export.ts:7"));
+});
+
+test("a non-candidate comment is never listed as a documented limit", () => {
+  const plain = { path: "src/export.ts", line: 3, text: "validate the input first" };
+  const composed = composeDiffResult(CONDITION_NOT_MET_REPORT, [plain], [], [], "Reviewed by p/m in a read-only session.");
+  assert.equal(composed.includes("Documented limits not reported as defects"), false);
+});
+
+test("a candidate limit cited outside a numbered finding is still listed", () => {
+  const proseOnly = [
+    "Review: src/export.ts:7 documents a limit whose revisit condition no caller meets.",
+    "",
+    "## Notes (not findings)",
+    "",
+    "- src/export.ts:7 is a documented limit whose revisit condition is not met.",
+    "",
+    "## Not verified",
+    "",
+    "- Nothing else came up.",
+  ].join("\n");
+  const composed = composeDiffResult(proseOnly, [LIMIT_COMMENT], [], [], "Reviewed by p/m in a read-only session.");
+  assert.ok(limitList(composed).includes("- src/export.ts:7"));
+});
+
+test("documented limits cap at twenty entries", () => {
+  const limits = Array.from({ length: 24 }, (_, index) => ({
+    path: `src/limit${index}.ts`,
+    line: 5,
+    text: "known limitation: at most 100 entries; revisit when the UI supports pagination",
+  }));
+  const composed = composeDiffResult(ONE_FINDING_REPORT, limits, [], [], "Reviewed by p/m in a read-only session.");
+  const shown = limitList(composed).split("\n").filter((line) => /^- src\/limit\d+\.ts:5$/.test(line));
+  assert.equal(shown.length, 20);
+  assert.ok(limitList(composed).includes("- … and 4 more not shown."));
+});

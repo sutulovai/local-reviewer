@@ -1,6 +1,7 @@
 export interface AddedComment {
   readonly path: string;
   readonly line: number;
+  readonly text: string;
 }
 
 export const SLASH_COMMENT_EXTENSIONS = new Set([
@@ -53,7 +54,7 @@ export function addedCommentLocations(path: string, patch: string): readonly Add
     }
     if (raw.startsWith("+")) {
       const content = raw.slice(1).trim();
-      if (line > 0 && pattern.test(content)) comments.push({ path, line });
+      if (line > 0 && pattern.test(content)) comments.push({ path, line, text: content });
       line += 1;
       continue;
     }
@@ -61,6 +62,20 @@ export function addedCommentLocations(path: string, patch: string): readonly Add
     line += 1;
   }
   return comments;
+}
+
+const LIMIT_STATEMENT =
+  /\b(?:limitations?|limits?|known issue|at most|maximum|max|ceiling|cap|only (?:handles?|supports?|covers?|processes?)|not (?:yet )?(?:supported|handled)|does not (?:handle|support|cover)|doesn't (?:handle|support|cover)|approximat\w+|simplif\w+|placeholder|revisit\w+)\b/i;
+
+const TIE_WORD = /\b(?:until|once|when|after|beyond|above|if|unless|before|exceeds?)\b/i;
+
+const REVISIT_CONDITION = /\d|\b(?:threshold|quota|deadline|version|release|date|event|milestone|migration|rollout|exceeds?)\b/i;
+
+export function candidateLimitComments(comments: readonly AddedComment[]): readonly AddedComment[] {
+  return comments.filter(
+    (comment) =>
+      LIMIT_STATEMENT.test(comment.text) && TIE_WORD.test(comment.text) && REVISIT_CONDITION.test(comment.text),
+  );
 }
 
 export function unaddressedComments(report: string, comments: readonly AddedComment[]): readonly AddedComment[] {

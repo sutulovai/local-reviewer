@@ -136,6 +136,10 @@ A comment counts as a documented limitation only when it names both a known limi
 - **WHEN** a change adds a comment naming a limit and a load threshold, and a caller in the repository exceeds that threshold
 - **THEN** the reviewer reports one finding citing that caller.
 
+#### Scenario: The result records a limit the reviewer accepted
+- **WHEN** the reviewer decides that no caller or input in the repository meets the revisit condition of a candidate limit comment
+- **THEN** the result lists that comment as a documented limit, with its path and line, under its own heading.
+
 ### Requirement: Shape of the report
 The report SHALL open with a one-line verdict, SHALL number every finding across the whole review in one sequence without restarting between groups of work, and SHALL end with a list of what was not verified and why. Each finding SHALL be stated in one or two sentences with `path:line`. A finding in the security category SHALL be written in full prose covering trigger, consequence, and fix.
 

@@ -1,9 +1,9 @@
 import type { AddedComment } from "./comment-lines.js";
-import { unaddressedComments } from "./comment-lines.js";
+import { candidateLimitComments, unaddressedComments } from "./comment-lines.js";
 import type { TracedDefinition } from "./changed-definitions.js";
 import { untracedDefinitions } from "./changed-definitions.js";
 import { MAX_TOTAL_PATCH_CHARS, patchesOverBudget } from "./review-prompt.js";
-import { composeShapedReport } from "./report-shape.js";
+import { composeShapedReport, numberedFindings } from "./report-shape.js";
 import type { ReviewInput } from "./review-selection.js";
 
 export interface CoverageCounts {
@@ -86,6 +86,17 @@ function cappedUntracedEntries(untraced: readonly TracedDefinition[]): readonly 
   return lines;
 }
 
+export const DOCUMENTED_LIMITS_HEADING = "Documented limits not reported as defects";
+
+function acceptedLimits(report: string, commentLines: readonly AddedComment[]): readonly AddedComment[] {
+  const candidates = candidateLimitComments(commentLines);
+  if (candidates.length === 0) return [];
+  const findings = numberedFindings(report);
+  return candidates.filter(
+    (limit) => !findings.some((finding) => finding.text.includes(`${limit.path}:${limit.line}`)),
+  );
+}
+
 export function composeDiffResult(
   report: string,
   commentLines: readonly AddedComment[],
@@ -97,11 +108,17 @@ export function composeDiffResult(
 ): string {
   const unaddressed = unaddressedComments(report, commentLines);
   const untraced = untracedDefinitions(report, tracedDefinitions);
+  const limits = acceptedLimits(report, commentLines);
   const excluded = inputs.filter((input) => input.excluded !== null);
   let content = report;
   if (unaddressed.length > 0) {
     content += `\n\nAdded comments the reviewer did not address:\n${cappedEntries(
       unaddressed.map((comment) => `- ${comment.path}:${comment.line}`),
+    ).join("\n")}`;
+  }
+  if (limits.length > 0) {
+    content += `\n\n${DOCUMENTED_LIMITS_HEADING}:\n${cappedEntries(
+      limits.map((limit) => `- ${limit.path}:${limit.line}`),
     ).join("\n")}`;
   }
   if (untraced.length > 0) {

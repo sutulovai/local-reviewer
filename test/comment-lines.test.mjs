@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { addedCommentLocations } = await import("../dist/comment-lines.js");
+const { addedCommentLocations, candidateLimitComments } = await import("../dist/comment-lines.js");
 
 test("collects added comment lines and skips added code", () => {
   const patch = [
@@ -17,8 +17,8 @@ test("collects added comment lines and skips added code", () => {
     " print(add(1, 2))",
   ].join("\n");
   assert.deepEqual(addedCommentLocations("calc.py", patch), [
-    { path: "calc.py", line: 2 },
-    { path: "calc.py", line: 3 },
+    { path: "calc.py", line: 2, text: "# validate the input first" },
+    { path: "calc.py", line: 3, text: "# range check" },
   ]);
 });
 
@@ -34,8 +34,8 @@ test("line numbers continue from the second hunk header", () => {
     "+ third()",
   ].join("\n");
   assert.deepEqual(addedCommentLocations("f.ts", patch), [
-    { path: "f.ts", line: 2 },
-    { path: "f.ts", line: 12 },
+    { path: "f.ts", line: 2, text: "// first note" },
+    { path: "f.ts", line: 12, text: "/* second note */" },
   ]);
 });
 
@@ -48,7 +48,7 @@ test("file headers are not comment lines", () => {
     "+# hello",
     "+world",
   ].join("\n");
-  assert.deepEqual(addedCommentLocations("fresh.py", patch), [{ path: "fresh.py", line: 1 }]);
+  assert.deepEqual(addedCommentLocations("fresh.py", patch), [{ path: "fresh.py", line: 1, text: "# hello" }]);
 });
 
 test("a Markdown heading is not a comment line", () => {
@@ -75,7 +75,7 @@ test("a YAML list item is not a comment line", () => {
     "+* starred entry",
     "+# real comment",
   ].join("\n");
-  assert.deepEqual(addedCommentLocations("flow.yml", patch), [{ path: "flow.yml", line: 4 }]);
+  assert.deepEqual(addedCommentLocations("flow.yml", patch), [{ path: "flow.yml", line: 4, text: "# real comment" }]);
 });
 
 test("a Dockerfile hash line is a comment and an unknown extension is never scanned", () => {
@@ -87,7 +87,9 @@ test("a Dockerfile hash line is a comment and an unknown extension is never scan
     " FROM alpine",
     "+# pin the base image",
   ].join("\n");
-  assert.deepEqual(addedCommentLocations("Dockerfile", dockerfile), [{ path: "Dockerfile", line: 2 }]);
+  assert.deepEqual(addedCommentLocations("Dockerfile", dockerfile), [
+    { path: "Dockerfile", line: 2, text: "# pin the base image" },
+  ]);
   const spreadsheet = [
     "diff --git a/data.csv b/data.csv",
     "--- a/data.csv",
@@ -105,5 +107,43 @@ test("a plus line with trailing code is not a comment", () => {
     "+total = sum(values)  # add everything up",
     "+# summary",
   ].join("\n");
-  assert.deepEqual(addedCommentLocations("calc.py", patch), [{ path: "calc.py", line: 2 }]);
+  assert.deepEqual(addedCommentLocations("calc.py", patch), [{ path: "calc.py", line: 2, text: "# summary" }]);
+});
+
+test("a comment naming a limit and a revisit condition is a candidate", () => {
+  const comments = [
+    { path: "src/export.ts", line: 4, text: "known limitation: at most 100 entries; revisit when the UI supports pagination" },
+    { path: "src/sync.ts", line: 9, text: "does not handle deletes; revisit once the v2 API ships" },
+    { path: "src/load.ts", line: 2, text: "placeholder pagination; revisit after the backfill migration" },
+    { path: "src/api.ts", line: 6, text: "approximate count; if usage exceeds the plan, move to the batch endpoint" },
+  ];
+  assert.deepEqual(candidateLimitComments(comments), comments);
+});
+
+test("a limit without a tying word is not a candidate", () => {
+  const comments = [{ path: "src/export.ts", line: 4, text: "at most 100 entries are returned" }];
+  assert.deepEqual(candidateLimitComments(comments), []);
+});
+
+test("a tying word without a count, threshold, date, version, or event is not a candidate", () => {
+  const comments = [{ path: "src/export.ts", line: 4, text: "revisit when the export grows unwieldy" }];
+  assert.deepEqual(candidateLimitComments(comments), []);
+});
+
+test("a comment that only explains why the code exists is not a candidate", () => {
+  const comments = [
+    { path: "src/api.ts", line: 2, text: "WORKAROUND: retry until the indexer catches up; the API has no bulk endpoint" },
+    { path: "src/api.ts", line: 5, text: "# validate the input first" },
+    { path: "src/cache.ts", line: 9, text: "INVARIANT: the cache must be warm before the first request is served" },
+    { path: "src/db.ts", line: 3, text: "INCIDENT: the 2026-10-01 outage started here; do not remove the guard" },
+  ];
+  assert.deepEqual(candidateLimitComments(comments), []);
+});
+
+test("a limit and its condition on separate added lines are not candidates", () => {
+  const comments = [
+    { path: "src/sync.ts", line: 3, text: "only supports JSON payloads for now" },
+    { path: "src/sync.ts", line: 4, text: "revisit when the exporter needs XML" },
+  ];
+  assert.deepEqual(candidateLimitComments(comments), []);
 });

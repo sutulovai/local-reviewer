@@ -1,5 +1,6 @@
 import type { TracedDefinition } from "./changed-definitions.js";
 import type { AddedComment } from "./comment-lines.js";
+import { candidateLimitComments } from "./comment-lines.js";
 import type { ReviewBatch } from "./review-batches.js";
 import { NOT_FINDINGS_HEADING_TEXT, NOT_VERIFIED_HEADING_TEXT } from "./report-shape.js";
 import type { ReviewInput } from "./review-selection.js";
@@ -46,6 +47,16 @@ function commentLinesBlock(lines: readonly AddedComment[]): string[] {
     "Added comment lines (facts from the diffs):",
     ...lines.map((comment) => `- ${comment.path}:${comment.line}`),
     "Judge each one in the report: does it say why it exists?",
+  ];
+}
+
+function limitCandidatesBlock(limits: readonly AddedComment[]): string[] {
+  if (limits.length === 0) return [];
+  return [
+    "",
+    "Documented-limit candidates (facts from the diffs):",
+    ...limits.map((limit) => `- ${limit.path}:${limit.line}: ${limit.text}`),
+    "Each of these comments states a limit of the code together with the condition under which the code must be revisited. For each one, search the repository for a caller or an input that meets that revisit condition. Report a finding only when you find one, and cite both that caller or input and the comment's path and line in the finding. When you find none, do not report the limit as a defect; name the comment under the notes heading as a documented limit whose revisit condition is not met.",
   ];
 }
 
@@ -104,6 +115,7 @@ export function reviewPrompt(
     lines.push(...inputBlock(input, omitted.has(input.path)));
   }
   lines.push(...commentLinesBlock(commentLines));
+  lines.push(...limitCandidatesBlock(candidateLimitComments(commentLines)));
   lines.push(...definitionsBlock(definitions));
   lines.push(...excludedBlock(excluded));
   lines.push("", ...REPORT_RULES);
@@ -141,7 +153,9 @@ export function batchReviewPrompt(
       if (entry.truncated) lines.push("(the excerpt above was cut by the context size limit)");
     }
   }
-  lines.push(...commentLinesBlock(commentLines.filter((comment) => paths.has(comment.path))));
+  const batchComments = commentLines.filter((comment) => paths.has(comment.path));
+  lines.push(...commentLinesBlock(batchComments));
+  lines.push(...limitCandidatesBlock(candidateLimitComments(batchComments)));
   lines.push(...definitionsBlock(definitions.filter((entry) => paths.has(entry.definition.path))));
   lines.push(...excludedBlock(excluded));
   lines.push("", ...REPORT_RULES);

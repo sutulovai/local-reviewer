@@ -3,7 +3,8 @@
 - [x] Agree on the host entry point and read-only access boundary. Verify a local repository with no remote.
 - [x] Select the current diff, including untracked files. Account for excluded and unreadable inputs.
 - [ ] Search the whole repository, including tests, fixtures, configuration and string references, before reporting code as unused or dead.
-- [ ] Recognize a comment that names both a limit and its revisit condition; skip that limit as a defect unless the condition is already met in this repository.
+- [x] Recognize a comment that names both a limit and its revisit condition; skip that limit as a defect unless the condition is already met in this repository.
+  Covered by unit tests of the code paths the plugin controls only: the line-pattern detection (test/comment-lines.test.mjs), the prompt rule with the candidates as facts (test/review-prompt.test.mjs), and the result list of accepted limits (test/review-coverage.test.mjs). The reviewer's own judgement — whether a revisit condition is truly met — is covered by trials only; rerun the series E trial "Comment claiming a defect is intended" on a new build.
 - [x] Produce the report shape: one-line verdict, one numbering sequence across all findings, one-or-two-sentence findings with `path:line`, full prose for security findings, closing not-verified list.
 - [x] Establish findings only by reading the repository; list anything needing execution or network access as not verified.
 - [ ] State the attempted path and what exists instead whenever a needed read fails.
