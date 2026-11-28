@@ -72,3 +72,13 @@ test("the tool description tells the caller to relay the batches question to the
   assert.match(REVIEW_TOOL_DESCRIPTION, /as the batches input/);
   assert.match(REVIEW_TOOL_DESCRIPTION, /"all"/);
 });
+
+test("the tool description tells an unattended session to re-call the tool with all and say why", () => {
+  assert.equal((REVIEW_TOOL_DESCRIPTION.match(/When no user can answer/g) ?? []).length, 1);
+  assert.ok(
+    REVIEW_TOOL_DESCRIPTION.includes(
+      'When no user can answer, because the session runs unattended, call this tool again with batches set to "all" and say in your reply that the choice was made for that reason.',
+    ),
+    REVIEW_TOOL_DESCRIPTION,
+  );
+});

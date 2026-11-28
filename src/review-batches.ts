@@ -20,6 +20,9 @@ export function batchConcurrency(env: Partial<Record<string, string>> = process.
 
 export const ASK_BATCH_THRESHOLD = 5;
 
+export const UNATTENDED_BATCHES_INSTRUCTION =
+  'When no user can answer, because the session runs unattended, call this tool again with batches set to "all" and say in your reply that the choice was made for that reason.';
+
 export type RequestedBatches = number | "all";
 
 export function batchesInput(input: unknown): RequestedBatches | undefined {
@@ -55,6 +58,7 @@ export function batchesQuestionResult(
       `Worst-case time: about ${minutes} minutes (ten minutes per batch, ${batches.length} batches, ${concurrency} running at once).`,
       "",
       "How many batches should the review run, or should it run all of them?",
+      UNATTENDED_BATCHES_INSTRUCTION,
     ].join("\n"),
   };
 }

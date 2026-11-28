@@ -57,18 +57,19 @@ git clone https://github.com/sutulovai/local-reviewer
 cd local-reviewer
 npm ci
 npm run build
-pwd
+mkdir -p ~/.local/share/local-reviewer
+cp -R dist package.json ~/.local/share/local-reviewer
 ```
 
-In the Git project you want to review, add the absolute path printed by `pwd` to `plugins` in `opencode.json`:
+Load the plugin from that copy, not from the checkout: OpenCode adds the instructions of the repository a plugin is loaded from to the review session, and this repository's contributor rules (for example its comment rule) have no place in your project. In the Git project you want to review, add the absolute path of the copy to `plugins` in `opencode.json`:
 
 ```json
 {
-  "plugins": ["/absolute/path/to/local-reviewer"]
+  "plugins": ["/home/you/.local/share/local-reviewer"]
 }
 ```
 
-Open OpenCode in that project and ask **“Use `review_changes` to review the current changes.”** Check that OpenCode calls the tool; an answer from the main session alone is not a restricted review. There’s no slash command. On a diff that needs more than five review batches, the tool returns the batch names, a worst-case time estimate, and one question; put the question to the user and call the tool again with the answer as the `batches` input (a number, or `all`).
+Open OpenCode in that project and ask **“Use `review_changes` to review the current changes.”** Check that OpenCode calls the tool; an answer from the main session alone is not a restricted review. There’s no slash command. On a diff that needs more than five review batches, the tool returns the batch names, a worst-case time estimate, and one question; put the question to the user and call the tool again with the answer as the `batches` input (a number, or `all`). When no user can answer because the session runs unattended, call the tool again with `batches` set to `all` and say in your reply that the choice was made for that reason.
 
 ## Know the limits
 

@@ -25,6 +25,7 @@ import {
   needsBatchesQuestion,
   planBatches,
   selectedBatchCount,
+  UNATTENDED_BATCHES_INSTRUCTION,
 } from "./review-batches.js";
 import type { ReviewBatch } from "./review-batches.js";
 import { composeShapedReport } from "./report-shape.js";
@@ -183,6 +184,7 @@ export const REVIEW_TOOL_DESCRIPTION =
   "rather than the current changes, call it with flow set to the user's description of that behavior. " +
   "When the result asks how many batches to review, put the question to the user and call the tool again " +
   "with the user's answer as the batches input (a number, or \"all\"); do not answer it yourself. " +
+  `${UNATTENDED_BATCHES_INSTRUCTION} ` +
   "If the tool fails, report the failure to the user; do not retry the review by hand.";
 
 export default Plugin.define({

@@ -383,6 +383,20 @@ test("the batches question result opens with the coverage line and asks exactly 
   assert.ok(result.content.includes("all of them"), result.content);
 });
 
+test("the batches question result ends with the unattended instruction line and asks exactly one question", () => {
+  const coverage = coverageLine(
+    { total: 438, offered: 6, withoutPatch: 432, reasons: { "by the size limit": 432 } },
+    7,
+  );
+  const result = batchesQuestionResult(coverage, [{ name: "src/p", inputs: [], context: [], omitted: new Set() }], 1);
+  const lines = result.content.split("\n");
+  assert.equal(
+    lines[lines.length - 1],
+    'When no user can answer, because the session runs unattended, call this tool again with batches set to "all" and say in your reply that the choice was made for that reason.',
+  );
+  assert.equal((result.content.match(/\?/g) ?? []).length, 1, result.content);
+});
+
 test("the batches input accepts a positive integer or the string all", () => {
   assert.equal(batchesInput({ batches: "all" }), "all");
   assert.equal(batchesInput({ batches: 3 }), 3);
