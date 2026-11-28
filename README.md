@@ -68,7 +68,7 @@ In the Git project you want to review, add the absolute path printed by `pwd` to
 }
 ```
 
-Open OpenCode in that project and ask **“Use `review_changes` to review the current changes.”** Check that OpenCode calls the tool; an answer from the main session alone is not a restricted review. There’s no slash command.
+Open OpenCode in that project and ask **“Use `review_changes` to review the current changes.”** Check that OpenCode calls the tool; an answer from the main session alone is not a restricted review. There’s no slash command. On a diff that needs more than five review batches, the tool returns the batch names, a worst-case time estimate, and one question; put the question to the user and call the tool again with the answer as the `batches` input (a number, or `all`).
 
 ## Know the limits
 

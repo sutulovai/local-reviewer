@@ -1,10 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { planBatches, mergeBatchResults, batchConcurrency, MIN_MERGE_CHARS, MAX_CONCURRENT_BATCHES } = await import(
-  "../dist/review-batches.js"
-);
+const {
+  ASK_BATCH_THRESHOLD,
+  batchesInput,
+  batchesQuestionResult,
+  batchConcurrency,
+  mergeBatchResults,
+  MIN_MERGE_CHARS,
+  MAX_CONCURRENT_BATCHES,
+  needsBatchesQuestion,
+  planBatches,
+  selectedBatchCount,
+} = await import("../dist/review-batches.js");
 const { batchCharLimit, MAX_TOTAL_PATCH_CHARS } = await import("../dist/review-prompt.js");
+const { coverageLine } = await import("../dist/review-coverage.js");
 
 function input(path, patch, extras = {}) {
   return { path, status: "unstaged", patch, content: null, excluded: null, ...extras };
@@ -338,4 +348,88 @@ test("batchCharLimit falls back to the prompt budget", () => {
   assert.equal(batchCharLimit({ LOCAL_REVIEWER_BATCH_LIMIT: "0" }), MAX_TOTAL_PATCH_CHARS);
   assert.equal(batchCharLimit({ LOCAL_REVIEWER_BATCH_LIMIT: "-5" }), MAX_TOTAL_PATCH_CHARS);
   assert.equal(batchCharLimit({ LOCAL_REVIEWER_BATCH_LIMIT: "500" }), 500);
+});
+
+test("the ask-before-long-review threshold is five batches", () => {
+  assert.equal(ASK_BATCH_THRESHOLD, 5);
+});
+
+test("a plan over five batches with no batch count asks before it reviews", () => {
+  assert.equal(needsBatchesQuestion(undefined, 6), true);
+  assert.equal(needsBatchesQuestion(undefined, 28), true);
+  assert.equal(needsBatchesQuestion(undefined, 5), false);
+  assert.equal(needsBatchesQuestion("all", 28), false);
+  assert.equal(needsBatchesQuestion(3, 28), false);
+});
+
+test("the batches question result opens with the coverage line and asks exactly one question", () => {
+  const coverage = coverageLine(
+    { total: 438, offered: 6, withoutPatch: 432, reasons: { "by the size limit": 432 } },
+    7,
+  );
+  const batches = [
+    { name: "src/p", inputs: [], context: [], omitted: new Set() },
+    { name: "src/q", inputs: [], context: [], omitted: new Set() },
+    { name: "src/r", inputs: [], context: [], omitted: new Set() },
+  ];
+  const result = batchesQuestionResult(coverage, batches, 2);
+  assert.equal(result.content.split("\n")[0], coverage);
+  assert.ok(result.content.includes("The review would run 3 batches:"), result.content);
+  assert.ok(result.content.includes("- src/p"), result.content);
+  assert.ok(result.content.includes("- src/q"), result.content);
+  assert.ok(result.content.includes("- src/r"), result.content);
+  assert.ok(result.content.includes("20 minutes"), result.content);
+  assert.equal((result.content.match(/\?/g) ?? []).length, 1, result.content);
+  assert.ok(result.content.includes("all of them"), result.content);
+});
+
+test("the batches input accepts a positive integer or the string all", () => {
+  assert.equal(batchesInput({ batches: "all" }), "all");
+  assert.equal(batchesInput({ batches: 3 }), 3);
+  assert.equal(batchesInput({ batches: 1 }), 1);
+  assert.equal(batchesInput({}), undefined);
+  assert.equal(batchesInput({ batches: 0 }), undefined);
+  assert.equal(batchesInput({ batches: -2 }), undefined);
+  assert.equal(batchesInput({ batches: 2.5 }), undefined);
+  assert.equal(batchesInput({ batches: "5" }), undefined);
+  assert.equal(batchesInput(null), undefined);
+  assert.equal(batchesInput("text"), undefined);
+});
+
+test("the selected batch count clamps to the plan and ignores the input at five batches or fewer", () => {
+  assert.equal(selectedBatchCount(undefined, 28), 28);
+  assert.equal(selectedBatchCount("all", 28), 28);
+  assert.equal(selectedBatchCount(3, 28), 3);
+  assert.equal(selectedBatchCount(40, 28), 28);
+  assert.equal(selectedBatchCount(2, 4), 4);
+  assert.equal(selectedBatchCount("all", 4), 4);
+  assert.equal(selectedBatchCount(undefined, 4), 4);
+});
+
+test("a batch outside the requested count is named not reviewed with its paths after the reviewed batches", () => {
+  const merged = mergeBatchResults([
+    { name: "src/a", paths: ["src/a.ts"], report: BATCH_TWO_REPORT },
+    { name: "src/z", paths: ["src/z.ts", "src/y.ts"], report: null, deferred: true },
+  ]);
+  assert.ok(merged.includes("## Batch: src/z (not reviewed)"), merged);
+  assert.ok(merged.includes("- src/z.ts"), merged);
+  assert.ok(merged.includes("- src/y.ts"), merged);
+  assert.ok(merged.indexOf("## Batch: src/z (not reviewed)") > merged.indexOf("## Batch: src/a"), merged);
+  assert.ok(!merged.includes("timed out or returned no report"), merged);
+});
+
+test("the fallback head counts only the batches the review attempted", () => {
+  const report = [
+    "1. src/a.ts:5 removes the deadline guard, so a stalled request never rejects.",
+    "",
+    "## Not verified",
+    "",
+    "- Nothing else came up.",
+  ].join("\n");
+  const merged = mergeBatchResults([
+    { name: "src/a", paths: ["src/a.ts"], report },
+    { name: "src/b", paths: ["src/b.ts"], report },
+    { name: "src/z", paths: ["src/z.ts"], report: null, deferred: true },
+  ]);
+  assert.match(merged, /^The review ran in 2 batches; the findings follow\./);
 });

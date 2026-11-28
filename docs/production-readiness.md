@@ -26,14 +26,14 @@ Measured on a small model, one run being one observation. Full reports are kept 
 - **Absence.** A reverted fix whose effect is only that something is missing is reported in 4 of 6 self-review pairs; the other two show document drift instead.
 - **Other repositories and models.** One real application repository, 36 seeded cases, one model. Python, Go, Rust and Kotlin on real code are untested.
 - **Adversarial inputs beyond those run.** A symlink out of the workspace is not read; a secret no longer reaches the report. File and branch names carrying instructions were not tried.
-- **Long reviews under the host's result cut.** The host shows the calling session about fifty thousand characters; findings now come first, but a review of more batches than that was not re-run.
+- **Long reviews under the host's result cut.** The host shows the calling session about fifty thousand characters; findings now come first, but a review of more batches than that was not re-run. A diff planned for more than five batches now returns a question instead of starting; whether calling sessions relay that question to the user, and what a run truncated to a batch count returns under the cut, is not measured.
 
 ## Open decisions for the operator
 
 Recorded as open questions in the archived design.
 
 1. Decided 2026-11-28: the comment rule applies only where the repository's own instructions require a reason for comments; elsewhere comments are not judged and the result says so.
-2. Whether a review of many batches gets a limit on its whole running time. The limit is ten minutes per batch; 35 serial batches took 49 minutes.
+2. Decided 2026-11-28: the tool asks before a long review instead of capping one. A diff planned for more than five batches returns the coverage line, the batch names, a worst-case estimate, and one question; the answer (a number, or "all") selects the batches that run. The limit stays ten minutes per batch; 35 serial batches took 49 minutes.
 3. Decided 2026-11-28: the spec must stay current. A documented limit that contradicts a spec is reported as one finding saying which of the two the change must update; it is not listed as an accepted limit. Measured in series F before the rule (the bug was reported in 3 of 3 runs); the rule's own effect is measured in phase D.
 
 ## Known limits

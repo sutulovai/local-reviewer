@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { runBatchPool } = await import("../dist/index.js");
+const { runBatchPool, REVIEW_TOOL_DESCRIPTION } = await import("../dist/index.js");
 
 function fakeCtx(text) {
   let live = 0;
@@ -65,4 +65,10 @@ test("a batch result is returned even when the child session cannot be removed",
   const outcomes = await runBatchPool(fake.ctx, new Set(), "parent", undefined, [batch("a")], ["p-a"], {});
   assert.equal(outcomes.length, 1);
   assert.equal(outcomes[0], "report");
+});
+
+test("the tool description tells the caller to relay the batches question to the user", () => {
+  assert.match(REVIEW_TOOL_DESCRIPTION, /put the question to the user/);
+  assert.match(REVIEW_TOOL_DESCRIPTION, /as the batches input/);
+  assert.match(REVIEW_TOOL_DESCRIPTION, /"all"/);
 });

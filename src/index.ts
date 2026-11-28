@@ -17,7 +17,15 @@ import { GUARD_MESSAGE, reviewToolViolation } from "./review-guard.js";
 import { projectCommandFacts } from "./project-commands.js";
 import type { ProjectCommandFacts } from "./project-commands.js";
 import { abortedReviewResult, delay, emptyReviewResult, errorMessage, REVIEW_TIMEOUT_MS } from "./review-limits.js";
-import { batchConcurrency, mergeBatchResults, planBatches } from "./review-batches.js";
+import {
+  batchesInput,
+  batchesQuestionResult,
+  batchConcurrency,
+  mergeBatchResults,
+  needsBatchesQuestion,
+  planBatches,
+  selectedBatchCount,
+} from "./review-batches.js";
 import type { ReviewBatch } from "./review-batches.js";
 import { composeShapedReport } from "./report-shape.js";
 import { composeDiffResult, coverageLine, coverageCounts } from "./review-coverage.js";
@@ -166,6 +174,17 @@ async function finishFlowReport(
   return verdict === "undeclared" ? `${line}\n\n${shaped}\n\nThe trace cannot be counted as verified.` : `${line}\n\n${shaped}`;
 }
 
+export const REVIEW_TOOL_DESCRIPTION =
+  "Review the current uncommitted changes in the repository, or trace a named behavior, in a restricted read-only child session. " +
+  "Any request to review, check, or trace code in this repository MUST go through this tool: " +
+  "do not read, grep, or glob the repository to review it yourself; this tool is the only way to get the restricted review. " +
+  "Call it whenever the user asks to review the current changes, the diff, or the working tree. " +
+  "When the user asks to review or trace a named behavior, feature, request path, or job end to end " +
+  "rather than the current changes, call it with flow set to the user's description of that behavior. " +
+  "When the result asks how many batches to review, put the question to the user and call the tool again " +
+  "with the user's answer as the batches input (a number, or \"all\"); do not answer it yourself. " +
+  "If the tool fails, report the failure to the user; do not retry the review by hand.";
+
 export default Plugin.define({
   id: "local-reviewer",
   async setup(ctx) {
@@ -185,17 +204,17 @@ export default Plugin.define({
     await ctx.tool.transform((editor) => {
       editor.add({
         name: "review_changes",
-        description:
-          "Review the current uncommitted changes in the repository, or trace a named behavior, in a restricted read-only child session. " +
-          "Any request to review, check, or trace code in this repository MUST go through this tool: " +
-          "do not read, grep, or glob the repository to review it yourself; this tool is the only way to get the restricted review. " +
-          "Call it whenever the user asks to review the current changes, the diff, or the working tree. " +
-          "When the user asks to review or trace a named behavior, feature, request path, or job end to end " +
-          "rather than the current changes, call it with flow set to the user's description of that behavior. " +
-          "If the tool fails, report the failure to the user; do not retry the review by hand.",
+        description: REVIEW_TOOL_DESCRIPTION,
         input: {
           type: "object",
-          properties: { flow: { type: "string", description: "The behavior to trace end to end, in the user's words." } },
+          properties: {
+            flow: { type: "string", description: "The behavior to trace end to end, in the user's words." },
+            batches: {
+              anyOf: [{ type: "integer", minimum: 1 }, { type: "string", enum: ["all"] }],
+              description:
+                'How many batches to review when the diff needs more than five: a number of batches, or "all" for every batch.',
+            },
+          },
           additionalProperties: false,
         },
         execute: async (input, context) => {
@@ -227,13 +246,20 @@ export default Plugin.define({
               const plan = planBatches(inputs, tracedDefinitions, limit);
               const sizeLimited = new Set<string>(plan.batches.flatMap((batch) => [...batch.omitted]));
               coverage = coverageLine(coverageCounts(inputs, limit, sizeLimited), plan.batches.length);
+              const requested = batchesInput(input);
+              if (needsBatchesQuestion(requested, plan.batches.length)) {
+                return batchesQuestionResult(coverage, plan.batches, batchConcurrency());
+              }
+              const selectedCount = selectedBatchCount(requested, plan.batches.length);
+              const plannedBatches = plan.batches.slice(0, selectedCount);
+              const deferredBatches = plan.batches.slice(selectedCount);
               if (plan.batches.length === 1) {
                 prompt = reviewPrompt(inputs, commentLines, tracedDefinitions, commands, commentRule);
               } else {
                 const caller = await ctx.session.get({ sessionID: context.sessionID });
                 const callerModel = childSessionModel(caller);
                 const excluded = inputs.filter((input) => input.excluded !== null);
-                const prompts = plan.batches.map((batch, index) =>
+                const prompts = plannedBatches.map((batch, index) =>
                   batchReviewPrompt(batch, index + 1, plan.batches.length, commentLines, tracedDefinitions, excluded, commands, commentRule),
                 );
                 const outcomes = await runBatchPool(
@@ -241,7 +267,7 @@ export default Plugin.define({
                   guarded,
                   context.sessionID,
                   callerModel,
-                  plan.batches,
+                  plannedBatches,
                   prompts,
                 );
                 if (outcomes.every((outcome) => outcome === null)) {
@@ -251,13 +277,19 @@ export default Plugin.define({
                     coverage,
                   );
                 }
-                const merged = mergeBatchResults(
-                  plan.batches.map((batch, index) => ({
+                const merged = mergeBatchResults([
+                  ...plannedBatches.map((batch, index) => ({
                     name: batch.name,
                     paths: batch.inputs.map((batchInput) => batchInput.path),
                     report: outcomes[index] ?? null,
                   })),
-                );
+                  ...deferredBatches.map((batch) => ({
+                    name: batch.name,
+                    paths: batch.inputs.map((batchInput) => batchInput.path),
+                    report: null,
+                    deferred: true,
+                  })),
+                ]);
                 return {
                   content: composeDiffResult(
                     merged,

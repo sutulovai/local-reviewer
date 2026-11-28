@@ -18,6 +18,47 @@ export function batchConcurrency(env: Partial<Record<string, string>> = process.
     : MAX_CONCURRENT_BATCHES;
 }
 
+export const ASK_BATCH_THRESHOLD = 5;
+
+export type RequestedBatches = number | "all";
+
+export function batchesInput(input: unknown): RequestedBatches | undefined {
+  if (typeof input !== "object" || input === null) return undefined;
+  const batches = (input as { batches?: unknown }).batches;
+  if (batches === "all") return "all";
+  if (typeof batches === "number" && Number.isInteger(batches) && batches >= 1) return batches;
+  return undefined;
+}
+
+export function needsBatchesQuestion(requested: RequestedBatches | undefined, planned: number): boolean {
+  return requested === undefined && planned > ASK_BATCH_THRESHOLD;
+}
+
+export function selectedBatchCount(requested: RequestedBatches | undefined, planned: number): number {
+  if (planned <= ASK_BATCH_THRESHOLD) return planned;
+  return typeof requested === "number" ? Math.min(requested, planned) : planned;
+}
+
+export function batchesQuestionResult(
+  coverage: string,
+  batches: readonly ReviewBatch[],
+  concurrency: number,
+): { readonly content: string } {
+  const minutes = Math.ceil(batches.length / concurrency) * 10;
+  return {
+    content: [
+      coverage,
+      "",
+      `The review would run ${batches.length} batches:`,
+      ...batches.map((batch) => `- ${batch.name}`),
+      "",
+      `Worst-case time: about ${minutes} minutes (ten minutes per batch, ${batches.length} batches, ${concurrency} running at once).`,
+      "",
+      "How many batches should the review run, or should it run all of them?",
+    ].join("\n"),
+  };
+}
+
 export const MIN_MERGE_CHARS = 20_000;
 
 export interface ContextPatch {
@@ -42,6 +83,7 @@ export interface BatchOutcome {
   readonly name: string;
   readonly paths: readonly string[];
   readonly report: string | null;
+  readonly deferred?: boolean;
 }
 
 function byPath(a: string, b: string): number {
@@ -344,11 +386,15 @@ export function mergeBatchResults(outcomes: readonly BatchOutcome[]): string {
   let verdict = "";
   for (const outcome of outcomes) {
     if (outcome.report === null || outcome.report.trim() === "") {
+      const reason =
+        outcome.deferred === true
+          ? "Not reviewed: the requested batch count stopped before this batch."
+          : "Not reviewed: the review of this batch timed out or returned no report.";
       batchSections.push(
         [
           `## Batch: ${outcome.name} (not reviewed)`,
           "",
-          "Not reviewed: the review of this batch timed out or returned no report.",
+          reason,
           "",
           "Paths in this batch:",
           ...outcome.paths.map((path) => `- ${path}`),
@@ -382,7 +428,8 @@ export function mergeBatchResults(outcomes: readonly BatchOutcome[]): string {
     );
     batchSections.push(lines.join("\n"));
   }
-  const head = verdict !== "" ? verdict : `The review ran in ${outcomes.length} batches; the findings follow.`;
+  const attempted = outcomes.filter((outcome) => outcome.deferred !== true).length;
+  const head = verdict !== "" ? verdict : `The review ran in ${attempted} batches; the findings follow.`;
   const findingsSection = ["## Findings", "", ...(findingLines.length > 0 ? findingLines : ["None."])].join("\n");
   return [head, "", findingsSection, "", batchSections.join("\n\n")].join("\n");
 }
