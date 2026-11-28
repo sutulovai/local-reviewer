@@ -85,6 +85,9 @@ The reviewer is evaluated with the same neutral request on a faulty and a correc
 
 ## Open Questions
 
+- Whether the comment rule belongs in every review. It is a requirement of this plugin (every added comment must say why it exists), and on a repository with no such rule the reviewer reported three comment remarks among seven findings (2026-11-28). Options: keep it, apply it only where the repository's own instructions require a reason for comments, or make it a setting.
+- Whether a review of many batches needs a limit on its whole running time. The ten-minute limit is per batch, so 35 serial batches took 49 minutes; a whole-run limit would name the remaining batches as not reviewed, at the price of returning less than was asked for.
+- Whether the reviewer can be told the calling session's rules on comments at all, since the plugin's own conventions must not leak into foreign repositories.
 - Whether a later host version routes commands from `run`, which would allow returning the report without a relay.
 - How to observe the child's tool attempts directly, so a denial can be asserted on every run.
 - One live run of the host CLI did not exit after its events completed; the cause is not located. Five targeted runs (the timeout path forced with an 8-second limit, the repair turn forced on) could not reproduce it. The live test harness now kills the spawned `opencode` child when the test times out and waits for its exit before cleanup.
