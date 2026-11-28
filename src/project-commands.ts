@@ -109,6 +109,38 @@ function setupCfgScripts(content: string): readonly NamedEntry[] {
   return entries;
 }
 
+const CHECK_WORDS = new Set([
+  "lint",
+  "test",
+  "build",
+  "typecheck",
+  "check",
+  "validate",
+  "verify",
+  "format",
+  "fmt",
+  "migrate",
+  "compile",
+]);
+
+const NON_CHECK_MARKERS = ["watch", "serve", "dev", "start", "preview"];
+
+function isCheckCommandName(name: string): boolean {
+  const lowered = name.toLowerCase();
+  if (NON_CHECK_MARKERS.some((marker) => lowered.includes(marker))) return false;
+  return lowered.split(/[^a-z0-9]+/).some((token) => CHECK_WORDS.has(token));
+}
+
+function commandName(fact: ProjectCommandFact): string {
+  if (fact.command.includes("/")) return fact.command.split("/").pop() ?? fact.command;
+  const parts = fact.command.split(" ");
+  return parts[parts.length - 1] ?? fact.command;
+}
+
+function checkCommands(facts: readonly ProjectCommandFact[]): readonly ProjectCommandFact[] {
+  return facts.filter((fact) => isCheckCommandName(commandName(fact)));
+}
+
 const MAX_PROMPT_CONFIG_FILES = 20;
 
 const PARSED_DEFINITION_BASENAMES = ["package.json", "makefile", "pyproject.toml", "setup.cfg"];
@@ -154,23 +186,23 @@ async function unchangedCommandsFromDirectory(
     const content = await fs.readFile(path.join(winner.directory, name), "utf8").catch(() => null);
     if (content === null) continue;
     if (base === "package.json") {
-      for (const script of npmScripts(file, content)) {
+      for (const script of checkCommands(npmScripts(file, content))) {
         facts.push({ command: script.command, where: `${file} (unchanged)` });
       }
     }
     if (base === "makefile") {
       for (const target of makeTargets(content)) {
-        facts.push({ command: `make ${target}`, where: `${file} (unchanged)` });
+        facts.push(...checkCommands([{ command: `make ${target}`, where: `${file} (unchanged)` }]));
       }
     }
     if (base === "pyproject.toml") {
-      for (const entry of pyprojectScripts(content)) {
-        facts.push({ command: entry.name, where: `${file} (unchanged)` });
+      for (const script of pyprojectScripts(content)) {
+        facts.push(...checkCommands([{ command: script.name, where: `${file} (unchanged)` }]));
       }
     }
     if (base === "setup.cfg") {
-      for (const entry of setupCfgScripts(content)) {
-        facts.push({ command: entry.name, where: `${file} (unchanged)` });
+      for (const script of setupCfgScripts(content)) {
+        facts.push(...checkCommands([{ command: script.name, where: `${file} (unchanged)` }]));
       }
     }
   }
@@ -211,22 +243,24 @@ export async function projectCommandFacts(
     if (isConfig) configFiles.push(file);
     const content = inputs.find((input) => input.path === file)?.content;
     if (content === null || content === undefined) continue;
-    if (basename(file) === "package.json") commands.push(...npmScripts(file, content));
+    if (basename(file) === "package.json") commands.push(...checkCommands(npmScripts(file, content)));
     if (basename(file) === "makefile") {
-      for (const target of makeTargets(content)) commands.push({ command: `make ${target}`, where: file });
+      for (const target of makeTargets(content)) {
+        commands.push(...checkCommands([{ command: `make ${target}`, where: file }]));
+      }
     }
     if (basename(file) === "pyproject.toml") {
-      for (const entry of pyprojectScripts(content)) {
-        commands.push({ command: entry.name, where: `${file} [${entry.section}]` });
+      for (const script of pyprojectScripts(content)) {
+        commands.push(...checkCommands([{ command: script.name, where: `${file} [${script.section}]` }]));
       }
     }
     if (basename(file) === "setup.cfg") {
-      for (const entry of setupCfgScripts(content)) {
-        commands.push({ command: entry.name, where: `${file} [options.entry_points] ${entry.section}` });
+      for (const script of setupCfgScripts(content)) {
+        commands.push(...checkCommands([{ command: script.name, where: `${file} [options.entry_points] ${script.section}` }]));
       }
     }
     if (file.split("/").includes("scripts") && !isConfig) {
-      commands.push({ command: file, where: "a changed script under scripts/" });
+      commands.push(...checkCommands([{ command: file, where: "a changed script under scripts/" }]));
     }
   }
   commands.push(...(await unchangedDefinitionCommands(inputs, directory)));
@@ -237,12 +271,6 @@ function mentions(text: string, name: string, afterSlash = false): boolean {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const blockedBefore = afterSlash ? "[\\w$@-]" : "[\\w$@/-]";
   return new RegExp(`(?<!${blockedBefore})${escaped}(?![\\w$-])`).test(text);
-}
-
-function commandName(fact: ProjectCommandFact): string {
-  if (fact.command.includes("/")) return fact.command.split("/").pop() ?? fact.command;
-  const parts = fact.command.split(" ");
-  return parts[parts.length - 1] ?? fact.command;
 }
 
 export function unmentionedCommands(

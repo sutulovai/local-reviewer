@@ -70,7 +70,7 @@ const MAKEFILE = [
   "",
   "test:",
   "\tgo test ./...",
-  "double:: a",
+  "validate:: a",
   "\techo a",
 ].join("\n");
 
@@ -79,8 +79,13 @@ test("a changed Makefile lists its targets as make commands and skips assignment
   assert.deepEqual(facts.commands, [
     { command: "make build", where: "Makefile" },
     { command: "make test", where: "Makefile" },
-    { command: "make double", where: "Makefile" },
+    { command: "make validate", where: "Makefile" },
   ]);
+});
+
+test("a changed Makefile lists only its check targets", async () => {
+  const facts = await factsFor([input("Makefile", "devserver:\n\tnpm run dev\n\nlint:\n\teslint src\n")]);
+  assert.deepEqual(facts.commands, [{ command: "make lint", where: "Makefile" }]);
 });
 
 const PYPROJECT = [
@@ -88,20 +93,20 @@ const PYPROJECT = [
   'name = "app"',
   "",
   "[project.scripts]",
-  'app-cli = "app.main:main"',
+  'app-lint = "app.main:main"',
   "",
   "[tool.pytest.ini_options]",
   'addopts = "-q"',
   "",
   "[tool.poetry.scripts]",
-  'app-worker = "app.worker:run"',
+  'app-migrate = "app.worker:run"',
 ].join("\n");
 
 test("a changed pyproject.toml lists its script entry names from project and tool script sections", async () => {
   const facts = await factsFor([input("pyproject.toml", PYPROJECT)]);
   assert.deepEqual(facts.commands, [
-    { command: "app-cli", where: "pyproject.toml [project.scripts]" },
-    { command: "app-worker", where: "pyproject.toml [tool.poetry.scripts]" },
+    { command: "app-lint", where: "pyproject.toml [project.scripts]" },
+    { command: "app-migrate", where: "pyproject.toml [tool.poetry.scripts]" },
   ]);
 });
 
@@ -111,22 +116,113 @@ const SETUP_CFG = [
   "",
   "[options.entry_points]",
   "console_scripts =",
-  "    app-cli = app.main:main",
+  "    app-lint = app.main:main",
   "scripts =",
-  "    app-fix = app.fix:main",
+  "    app-fmt = app.fix:main",
 ].join("\n");
 
 test("a changed setup.cfg lists its console_scripts and scripts entry names", async () => {
   const facts = await factsFor([input("setup.cfg", SETUP_CFG)]);
   assert.deepEqual(facts.commands, [
-    { command: "app-cli", where: "setup.cfg [options.entry_points] console_scripts" },
-    { command: "app-fix", where: "setup.cfg [options.entry_points] scripts" },
+    { command: "app-lint", where: "setup.cfg [options.entry_points] console_scripts" },
+    { command: "app-fmt", where: "setup.cfg [options.entry_points] scripts" },
   ]);
 });
 
 test("a changed file under a scripts directory is listed by its path", async () => {
   const facts = await factsFor([input("scripts/check.py", "#!/usr/bin/env python3\n")]);
   assert.deepEqual(facts.commands, [{ command: "scripts/check.py", where: "a changed script under scripts/" }]);
+});
+
+const CHECK_WORDS_PACKAGE = JSON.stringify({
+  scripts: {
+    lint: "eslint src",
+    test: "vitest run",
+    build: "vite build",
+    typecheck: "tsc --noEmit",
+    "type-check": "tsc --noEmit",
+    check: "biome check .",
+    validate: "node validate.js",
+    verify: "node verify.js",
+    format: "prettier --check .",
+    fmt: "gofmt -l .",
+    migrate: "prisma migrate",
+    compile: "tsc",
+  },
+});
+
+test("each check word in a package.json scripts section is listed", async () => {
+  const facts = await factsFor([input("package.json", CHECK_WORDS_PACKAGE)]);
+  assert.deepEqual(
+    facts.commands.map((fact) => fact.command),
+    [
+      "npm run lint",
+      "npm run test",
+      "npm run build",
+      "npm run typecheck",
+      "npm run type-check",
+      "npm run check",
+      "npm run validate",
+      "npm run verify",
+      "npm run format",
+      "npm run fmt",
+      "npm run migrate",
+      "npm run compile",
+    ],
+  );
+});
+
+test("compounds of check words are listed", async () => {
+  const facts = await factsFor([
+    input("package.json", JSON.stringify({ scripts: { "test:unit": "vitest run unit", "lint:fix": "eslint --fix src" } })),
+  ]);
+  assert.deepEqual(facts.commands, [
+    { command: "npm run test:unit", where: "package.json scripts" },
+    { command: "npm run lint:fix", where: "package.json scripts" },
+  ]);
+});
+
+test("watch, serve, dev, start and preview names are not listed", async () => {
+  const facts = await factsFor([
+    input(
+      "package.json",
+      JSON.stringify({
+        scripts: {
+          dev: "vite",
+          start: "node server.js",
+          serve: "vite preview",
+          preview: "vite preview",
+          "test:watch": "vitest --watch",
+          lint: "eslint src",
+        },
+      }),
+    ),
+  ]);
+  assert.deepEqual(facts.commands, [{ command: "npm run lint", where: "package.json scripts" }]);
+});
+
+test("an unchanged package.json lists only its check commands to the walk", async () => {
+  const root = await treeRoot("local-reviewer-commands-tree-", {
+    "frontend/app/package.json": JSON.stringify({ scripts: { lint: "eslint src", dev: "vite", "test:watch": "vitest --watch" } }),
+  });
+  try {
+    const facts = await projectCommandFacts([input("frontend/app/src/main.ts", "code\n")], root);
+    assert.deepEqual(facts.commands, [{ command: "npm run lint", where: "frontend/app/package.json (unchanged)" }]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a changed script under scripts/ is listed only when its name names a check", async () => {
+  const facts = await factsFor([
+    input("scripts/check.py", "#!/usr/bin/env python3\n"),
+    input("scripts/deploy.sh", "#!/usr/bin/env bash\n"),
+    input("scripts/test-data.sh", "#!/usr/bin/env bash\n"),
+  ]);
+  assert.deepEqual(facts.commands, [
+    { command: "scripts/check.py", where: "a changed script under scripts/" },
+    { command: "scripts/test-data.sh", where: "a changed script under scripts/" },
+  ]);
 });
 
 test("changed build files without a parseable command are named and yield no command", async () => {
@@ -192,7 +288,7 @@ test("unmentionedCommands is empty when no command was extracted", async () => {
 });
 
 const TREE_ROOT_FILES = {
-  "package.json": JSON.stringify({ scripts: { bootstrap: "echo root" } }),
+  "package.json": JSON.stringify({ scripts: { bootstrap: "echo root", check: "biome check ." } }),
   "frontend/app/package.json": JSON.stringify({ scripts: { lint: "eslint src" } }),
 };
 
@@ -217,7 +313,7 @@ test("a root-level source file lists the root definition file's commands with th
   try {
     const facts = await projectCommandFacts([input("src/util.ts", "code\n")], root);
     assert.deepEqual(facts.commands, [
-      { command: "npm run bootstrap", where: "package.json (unchanged)" },
+      { command: "npm run check", where: "package.json (unchanged)" },
     ]);
   } finally {
     await rm(root, { recursive: true, force: true });
