@@ -158,6 +158,22 @@ test("appended lists follow the reviewer's report and keep every item", () => {
   assert.ok(!composed.includes("not shown."));
 });
 
+test("with no comment rule the result states that comments were not judged and appends no comment list", () => {
+  const composed = composeDiffResult(
+    ONE_FINDING_REPORT,
+    [{ path: "src/offered.ts", line: 5 }],
+    [],
+    [],
+    "Reviewed by p/m in a read-only session.",
+    1,
+    undefined,
+    undefined,
+    false,
+  );
+  assert.equal(composed.includes("Added comments the reviewer did not address:"), false);
+  assert.ok(composed.includes("Comments were not judged: the repository sets no rule for comments."));
+});
+
 function commentList(composed) {
   return composed.slice(composed.indexOf("Added comments the reviewer did not address:"));
 }

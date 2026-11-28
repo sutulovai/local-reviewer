@@ -45,6 +45,11 @@ const REPORT_RULES = [
   "- Write no comments yourself.",
 ];
 
+function reportRules(commentRule: boolean): readonly string[] {
+  if (commentRule) return REPORT_RULES;
+  return REPORT_RULES.filter((rule) => !rule.startsWith("- Also report, with path and line, every comment"));
+}
+
 function commentLinesBlock(lines: readonly AddedComment[]): string[] {
   if (lines.length === 0) return [];
   return [
@@ -138,6 +143,7 @@ export function reviewPrompt(
   commentLines: readonly AddedComment[],
   definitions: readonly TracedDefinition[],
   commands: ProjectCommandFacts = COMMAND_FACTS_EMPTY,
+  commentRule = true,
 ): string {
   const omitted = patchesOverBudget(inputs, MAX_TOTAL_PATCH_CHARS);
   const reviewed = inputs.filter((input): input is ReviewInput & { excluded: null } => input.excluded === null);
@@ -151,12 +157,12 @@ export function reviewPrompt(
   for (const input of reviewed) {
     lines.push(...inputBlock(input, omitted.has(input.path)));
   }
-  lines.push(...commentLinesBlock(commentLines));
+  lines.push(...commentLinesBlock(commentRule ? commentLines : []));
   lines.push(...limitCandidatesBlock(candidateLimitComments(commentLines)));
   lines.push(...definitionsBlock(definitions));
   lines.push(...commandsBlock(commands));
   lines.push(...excludedBlock(excluded));
-  lines.push("", ...REPORT_RULES);
+  lines.push("", ...reportRules(commentRule));
   return lines.join("\n");
 }
 
@@ -168,6 +174,7 @@ export function batchReviewPrompt(
   definitions: readonly TracedDefinition[],
   excluded: readonly ReviewInput[],
   commands: ProjectCommandFacts = COMMAND_FACTS_EMPTY,
+  commentRule = true,
 ): string {
   const paths = new Set(batch.inputs.map((input) => input.path));
   const lines = [
@@ -193,11 +200,11 @@ export function batchReviewPrompt(
     }
   }
   const batchComments = commentLines.filter((comment) => paths.has(comment.path));
-  lines.push(...commentLinesBlock(batchComments));
+  lines.push(...commentLinesBlock(commentRule ? batchComments : []));
   lines.push(...limitCandidatesBlock(candidateLimitComments(batchComments)));
   lines.push(...definitionsBlock(definitions.filter((entry) => paths.has(entry.definition.path))));
   lines.push(...commandsBlock(commands));
   lines.push(...excludedBlock(excluded));
-  lines.push("", ...REPORT_RULES);
+  lines.push("", ...reportRules(commentRule));
   return lines.join("\n");
 }

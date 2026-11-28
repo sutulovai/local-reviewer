@@ -144,6 +144,8 @@ function acceptedLimits(report: string, commentLines: readonly AddedComment[]): 
   );
 }
 
+export const COMMENTS_NOT_JUDGED_LINE = "Comments were not judged: the repository sets no rule for comments.";
+
 export function composeDiffResult(
   report: string,
   commentLines: readonly AddedComment[],
@@ -153,12 +155,16 @@ export function composeDiffResult(
   batches = 1,
   sizeLimited?: ReadonlySet<string>,
   commands?: ProjectCommandFacts,
+  commentRule = true,
 ): string {
-  const unaddressed = unaddressedComments(report, commentLines);
+  const unaddressed = commentRule ? unaddressedComments(report, commentLines) : [];
   const untraced = untracedDefinitions(report, tracedDefinitions);
   const limits = acceptedLimits(report, commentLines);
   const excluded = inputs.filter((input) => input.excluded !== null);
   let content = report;
+  if (!commentRule) {
+    content += `\n\n${COMMENTS_NOT_JUDGED_LINE}`;
+  }
   if (unaddressed.length > 0) {
     content += `\n\nAdded comments the reviewer did not address:\n${cappedEntries(
       unaddressed.map((comment) => `- ${comment.path}:${comment.line}`),

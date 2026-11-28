@@ -32,7 +32,7 @@ Measured on a small model, one run being one observation. Full reports are kept 
 
 Recorded as open questions in the archived design.
 
-1. Whether the comment rule (every added comment must say why it exists) applies to repositories whose own instructions have no such rule.
+1. Decided 2026-11-28: the comment rule applies only where the repository's own instructions require a reason for comments; elsewhere comments are not judged and the result says so.
 2. Whether a review of many batches gets a limit on its whole running time. The limit is ten minutes per batch; 35 serial batches took 49 minutes.
 3. Whether a comment may override a spec that forbids the documented limit when the spec is not changed in the same diff.
 

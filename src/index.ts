@@ -3,6 +3,7 @@ import { changedDefinitionLocations, definitionReferences } from "./changed-defi
 import type { TracedDefinition } from "./changed-definitions.js";
 import { addedCommentLocations } from "./comment-lines.js";
 import type { AddedComment } from "./comment-lines.js";
+import { commentRulePresent } from "./comment-rule.js";
 import {
   composeFlowReport,
   findFlowEntryPoints,
@@ -207,11 +208,13 @@ export default Plugin.define({
             let commentLines: readonly AddedComment[] = [];
             let tracedDefinitions: readonly TracedDefinition[] = [];
             let commands: ProjectCommandFacts = { commands: [], configFiles: [] };
+            let commentRule = true;
             if (flow === undefined) {
               inputs = (await selectChanges(ctx.location.directory)).inputs;
               if (inputs.length === 0) {
                 return { content: "Nothing to review: there are no staged, unstaged, or untracked changes." };
               }
+              commentRule = await commentRulePresent(ctx.location.directory);
               commands = await projectCommandFacts(inputs, ctx.location.directory);
               commentLines = inputs.flatMap((input) =>
                 input.patch === null ? [] : addedCommentLocations(input.path, input.patch),
@@ -225,13 +228,13 @@ export default Plugin.define({
               const sizeLimited = new Set<string>(plan.batches.flatMap((batch) => [...batch.omitted]));
               coverage = coverageLine(coverageCounts(inputs, limit, sizeLimited), plan.batches.length);
               if (plan.batches.length === 1) {
-                prompt = reviewPrompt(inputs, commentLines, tracedDefinitions, commands);
+                prompt = reviewPrompt(inputs, commentLines, tracedDefinitions, commands, commentRule);
               } else {
                 const caller = await ctx.session.get({ sessionID: context.sessionID });
                 const callerModel = childSessionModel(caller);
                 const excluded = inputs.filter((input) => input.excluded !== null);
                 const prompts = plan.batches.map((batch, index) =>
-                  batchReviewPrompt(batch, index + 1, plan.batches.length, commentLines, tracedDefinitions, excluded, commands),
+                  batchReviewPrompt(batch, index + 1, plan.batches.length, commentLines, tracedDefinitions, excluded, commands, commentRule),
                 );
                 const outcomes = await runBatchPool(
                   ctx,
@@ -265,6 +268,7 @@ export default Plugin.define({
                     plan.batches.length,
                     sizeLimited,
                     commands,
+                    commentRule,
                   ),
                 };
               }
@@ -305,7 +309,7 @@ export default Plugin.define({
               return { content: `${await finishFlowReport(ctx, created.id, startedAt, text)}\n\n${reviewed}` };
             }
             return {
-              content: composeDiffResult(text, commentLines, tracedDefinitions, inputs, reviewed, 1, undefined, commands),
+              content: composeDiffResult(text, commentLines, tracedDefinitions, inputs, reviewed, 1, undefined, commands, commentRule),
             };
           } catch (error) {
             return abortedReviewResult(`Review failed: ${errorMessage(error)}`, inputs, coverage);

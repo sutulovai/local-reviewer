@@ -127,6 +127,23 @@ test("both prompts state that unchanged definitions still read the changed files
   assert.ok(batchPrompt.includes(rule));
 });
 
+test("with no comment rule the prompts list no comment facts and ask for no comment findings", () => {
+  const noFacts = { commands: [], configFiles: [] };
+  const diffPrompt = reviewPrompt([], [PLAIN_COMMENT], [], noFacts, false);
+  const batchPrompt = batchReviewPrompt(batch(["src/export.ts"]), 1, 2, [PLAIN_COMMENT], [], [], noFacts, false);
+  for (const prompt of [diffPrompt, batchPrompt]) {
+    assert.equal(prompt.includes("Added comment lines"), false);
+    assert.equal(prompt.includes("does not say why it exists"), false);
+    assert.ok(prompt.includes(`- ${PLAIN_COMMENT.path}:${PLAIN_COMMENT.line}`) === false);
+  }
+});
+
+test("with no comment rule the documented-limit candidates are still listed", () => {
+  const prompt = reviewPrompt([], [LIMIT_COMMENT], [], { commands: [], configFiles: [] }, false);
+  assert.ok(prompt.includes("Documented-limit candidates (facts from the diffs):"));
+  assert.ok(prompt.includes(`- ${LIMIT_COMMENT.path}:${LIMIT_COMMENT.line}: ${LIMIT_COMMENT.text}`));
+});
+
 test("the unchanged-definitions sentence is absent when every command comes from changed files", () => {
   const prompt = reviewPrompt([], [], [], LINT_FACTS);
   assert.equal(prompt.includes("although their definitions did not change"), false);
