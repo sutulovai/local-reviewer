@@ -15,6 +15,7 @@
 - [x] Prepend a computed coverage line to every diff result: changed paths, offered with a patch, listed without one and why, batch count. Move appended lists below the reviewer's report. Decisive evidence: the series A large-diff result.
 - [x] Split a large diff into batches: connected groups of paths that reference each other's changed definitions, otherwise by directory; one restricted child session per batch, at most three at once; a caller's batch receives the changed callee's patch as context; one numbering sequence with duplicates removed; a failed batch is named as not reviewed.
 - [ ] Compare the batched result against the single-reviewer result on the same diff.
+- [ ] Put the findings of all batches before per-batch notes and not-verified lists, and cap the appended mechanical lists, so a result cut by the host at about fifty thousand characters loses detail before it loses findings. Decisive evidence: the 35-batch series C result.
 - [x] Decide the fate of the shape repair turn: removed — it fixed 0 of 47 issues across two observed firings and 45 issues remained after it fired in 31 runs; remaining shape issues are listed, not repaired.
 
 The trial campaign for real repositories is described in `.agents/skills/review-quality/references/trial-campaign.md`; its series B and E are not started.
