@@ -216,11 +216,7 @@ When a change touches source code or a configuration file of the project, the re
 - **THEN** the reviewer states that the change cannot make any project command fail.
 
 ### Requirement: List the project commands a change can affect
-The plugin SHALL extract from the selected inputs the command definitions the change touches and list them to the reviewer as facts with where each command is defined, naming the changed build or configuration files alongside. For each changed source file, the list SHALL include the commands defined in the nearest command-definition file walking up from that file's directory, marking the commands of a definition file the change does not touch as defined in an unchanged file, and SHALL NOT read definition files above the first one found on that walk. When no command definition is changed and none is found on the walk, the list SHALL name the configuration files that changed and state that the commands themselves were not read. The plugin SHALL append to the result, under its own heading, each listed command the report does not mention by its command string, its path, or its script name.
-
-#### Scenario: A listed command never appears in the report
-- **WHEN** the report never mentions a listed command's name
-- **THEN** the result appends that command under its own heading, capped like the other appended lists.
+The plugin SHALL list to the reviewer, as facts, the command definitions the change touches with where each is defined, and for each changed source file the commands of the nearest command-definition file up from its directory, reading no further than the first one found. Commands of a definition file the change does not touch SHALL be marked as defined in an unchanged file. When nothing is found, the list SHALL name the changed configuration files and say the commands were not read.
 
 #### Scenario: A command defined in an unchanged file reads the changed sources
 - **WHEN** the change touches source files under a directory whose own command-definition file is unchanged
@@ -238,3 +234,12 @@ The plugin SHALL extract from the selected inputs the command definitions the ch
 #### Scenario: A definition file above a node_modules directory is not followed
 - **WHEN** the walk from a changed file crosses a `node_modules` directory
 - **THEN** the walk stops and no command-definition file above that directory is read.
+
+### Requirement: List the commands the report did not mention
+
+The plugin SHALL append to the result, under its own heading, each listed command the report does not mention by its command string, its path, or its script name.
+
+#### Scenario: A listed command never appears in the report
+- **WHEN** the report never mentions a listed command's name
+- **THEN** the result appends that command under its own heading, capped like the other appended lists.
+
