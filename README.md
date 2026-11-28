@@ -4,9 +4,11 @@
 
 An OpenCode plugin that follows uncommitted Git changes into their callers, or traces a behavior from trigger to outcome without a diff.
 
+For developers who use OpenCode and want a second read before committing their changes or editing unfamiliar code.
+
 [Quick start](#quick-start) · [Example review](#what-a-review-looks-like) · [Recorded trace](evals/cache-identity/results/2026-11-27-zai-coding-plan-glm-5.3-flash/run-1-faulty.md) · [Technical reference](REVIEW-REFERENCE.md)
 
-![](docs/images/local-reviewer.png)
+![A changed file and an unchanged caller, connected to the change's observable effect.](docs/images/local-reviewer.png)
 
 ## Two ways to review
 
@@ -19,7 +21,7 @@ An OpenCode plugin that follows uncommitted Git changes into their callers, or t
 
 1. **Gather context.** For a diff, collect changes and search for references to changed definitions. Split large diffs into batches. For a trace, search for likely entry points.
 2. **Read in a separate session.** The review session can read, glob, and grep. It cannot edit files, run tests, or open a shell.
-3. **Return evidence and gaps.** Diff coverage counts inputs offered, not files read. It can count untracked files listed by path only. Trace reports cite source handoffs or mark them unresolved. Both say what wasn’t verified.
+3. **Return evidence and gaps.** Diff coverage counts inputs offered, not files read. It can count untracked files listed by path only. The trace prompt asks the reviewer to cite source handoffs or mark them unresolved. Both say what wasn’t verified.
 
 ## What a review looks like
 
@@ -48,7 +50,7 @@ In a [recorded trace](evals/cache-identity/results/2026-11-27-zai-coding-plan-gl
 
 ## Quick start
 
-You need Git 2.28+, Node.js 22.12+, and OpenCode with a configured model. The plugin was tested on OpenCode v2.4.1. Build it from source:
+You need Git, Node.js 22.12+, and OpenCode with a configured model. The plugin was tested on OpenCode v2.4.1. Build it from source:
 
 ```sh
 git clone https://github.com/sutulovai/local-reviewer
