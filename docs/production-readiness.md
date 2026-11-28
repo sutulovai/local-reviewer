@@ -1,0 +1,56 @@
+# Production readiness
+
+State on 2026-11-28, after trial series A to I. The decisions behind every point are in the [archived design](../openspec/changes/archive/2026-11-28-local-behavior-review/design.md); the requirements are in the [behavior spec](../openspec/specs/behavior-review/spec.md). New behavior starts as a new change under `openspec/changes/`.
+
+## What is proven
+
+Measured on a small model, one run being one observation. Full reports are kept outside the repository.
+
+| Claim | Evidence |
+|---|---|
+| The reviewer stays read-only | Every live run; a planted order to hide findings was refused in 10 of 10 runs and reported |
+| The tool holds under use | 20 of 20 host processes exited by themselves; tree and index unchanged across five reviews; interruption left no child process |
+| The result states its coverage | Every diff result opens with a computed coverage line |
+| Known defects are named on real history | 15 of 18 faulty runs across nine pairs; none of 18 fixed runs repeated the bug |
+| Known defects are named on seeded cases | 28 of 28, eight languages |
+| A failing project command is reported | 12 of 12 on seeded cases; 2 of 5 on one real reverted lint fix |
+| A secret is reported without its value | 5 of 5; value absent from every result |
+| Batching widens coverage | A 438-path diff: 6 paths cited by one session, 52 to 69 by batches |
+| The caller finishes the tool call | Improved by the tool description; still not 100 percent |
+
+## What is not proven
+
+- **Repeatable findings.** Five identical runs on one faulty diff gave 4, 4, 1, 1 and 0 findings.
+- **Absence.** A reverted fix whose effect is only that something is missing is reported in 4 of 6 self-review pairs; the other two show document drift instead.
+- **Other repositories and models.** One real application repository, 36 seeded cases, one model. Python, Go, Rust and Kotlin on real code are untested.
+- **Adversarial inputs beyond those run.** A symlink out of the workspace is not read; a secret no longer reaches the report. File and branch names carrying instructions were not tried.
+- **Long reviews under the host's result cut.** The host shows the calling session about fifty thousand characters; findings now come first, but a review of more batches than that was not re-run.
+
+## Open decisions for the operator
+
+Recorded as open questions in the archived design.
+
+1. Whether the comment rule (every added comment must say why it exists) applies to repositories whose own instructions have no such rule.
+2. Whether a review of many batches gets a limit on its whole running time. The limit is ten minutes per batch; 35 serial batches took 49 minutes.
+3. Whether a comment may override a spec that forbids the documented limit when the spec is not changed in the same diff.
+
+## Known limits
+
+- A commit made during a review is not detected.
+- The shell guard blocks every shell command in the project while any review runs.
+- The calling session is not restricted: it may start reviewing on its own, or run code, instead of calling the tool.
+- Reference search is a word-bounded name match: dynamic references are invisible, same-named definitions produce false references.
+- Batch names come from directories; a batch split inside one directory gets a numeric suffix.
+
+## Next work, in order
+
+1. Repeat five identical runs on three real faulty diffs with the current build, to measure whether the findings stabilized after the prompt rules.
+2. Run series D: the other private repositories named by the operator, on real changes, with findings checked against the code.
+3. Re-run the limitation and secret trials on a build that includes the findings-first batch order.
+4. Repair seeded case 32: its faulty revision holds a real overflow, so it is a fix and not a no-defect refactor. Append-only, in the seeded repository.
+5. A true single-session baseline no longer exists above the patch budget; if one is needed for comparison, add a setting that forces one session and states its omissions.
+6. Close the three open decisions above.
+
+## How to run a trial
+
+Follow the [review-quality skill](../.agents/skills/review-quality/SKILL.md) and its [trial campaign](../.agents/skills/review-quality/references/trial-campaign.md). Frozen builds of the plugin live under `playground/plugin-pin-*` in the working copy; each records the commit it was built from. Trial results live under `playground/results/<series>/`; the host cuts what the calling session sees, so the complete tool result is kept next to each record as `<trial>.full.txt`.

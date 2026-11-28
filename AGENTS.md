@@ -1,6 +1,6 @@
 # Agent instructions for local-reviewer
 
-This project builds a local plugin for diff and whole-flow reviews. The first change is archived; its [decisions and open questions](openspec/changes/archive/2026-11-28-local-behavior-review/design.md) still govern, and any behavior change starts as a new change under `openspec/changes/`.
+This project builds a local plugin for diff and whole-flow reviews. The first change is archived; its [decisions and open questions](openspec/changes/archive/2026-11-28-local-behavior-review/design.md) still govern, and any behavior change starts as a new change under `openspec/changes/`. Start from [production readiness](docs/production-readiness.md) for the measured state and the next work.
 
 ## Choose a workflow
 

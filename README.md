@@ -76,4 +76,4 @@ Open OpenCode in that project and ask **“Use `review_changes` to review the cu
 - **A source trace is not a test run.** Coverage and report checks show what the plugin supplied and how the report is structured. They cannot prove findings are correct or complete.
 - **Diff mode reviews uncommitted changes only.** No commit ranges or staged-only mode. Excluded inputs and failed batches are reported.
 
-See the [technical reference](REVIEW-REFERENCE.md) for implementation, boundaries, and development checks. For contributions, read [AGENTS.md](AGENTS.md). Licensed under [Apache-2.0](LICENSE).
+See the [technical reference](REVIEW-REFERENCE.md) for implementation, boundaries, and development checks. [Production readiness](docs/production-readiness.md) lists what is proven, what is not, and the open decisions. For contributions, read [AGENTS.md](AGENTS.md). Licensed under [Apache-2.0](LICENSE).
