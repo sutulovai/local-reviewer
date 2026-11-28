@@ -1,6 +1,6 @@
 # Agent instructions for local-reviewer
 
-This project is specifying a local plugin for diff and whole-flow reviews. Start with the [slice list](openspec/changes/local-behavior-review/tasks.md) while that proposal is active.
+This project builds a local plugin for diff and whole-flow reviews. The first change is archived; its [decisions and open questions](openspec/changes/archive/2026-11-28-local-behavior-review/design.md) still govern, and any behavior change starts as a new change under `openspec/changes/`.
 
 ## Choose a workflow
 

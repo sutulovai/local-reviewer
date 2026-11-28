@@ -6,7 +6,7 @@ Observed host range: developed and run on OpenCode v2.4.1 with `@opencode/plugin
 
 ## Status
 
-This is an early slice of the [behavior-review change](openspec/changes/local-behavior-review/tasks.md). Works today:
+All requirements of the behavior-review change are implemented and archived; the [decisions and measured limits](openspec/changes/archive/2026-11-28-local-behavior-review/design.md) record what is proven and what is not. Works today:
 
 - A `review_changes` tool entry the session model calls; there is no slash command.
 - Diff selection covering staged, unstaged, both, untracked, and deleted inputs, with excluded inputs reported by reason.
@@ -154,7 +154,7 @@ CI (the [Contributor checks workflow](.github/workflows/check.yml)) runs `npm ci
 
 ## Contributing
 
-Read [AGENTS.md](AGENTS.md) first: it indexes the repository skills and the working rules. Pick one implementation slice at a time from the [active change](openspec/changes/local-behavior-review/tasks.md) and keep the [behavior spec](openspec/changes/local-behavior-review/specs/behavior-review/spec.md) current with any behavior change. For scoping and implementing a slice use the reviewer-slice skill; for judging review quality against paired revisions use the review-quality skill; the reference-digest skill covers the optional local research checkouts. Run the checks above before reporting done; commit only when the change has been requested.
+Read [AGENTS.md](AGENTS.md) first: it indexes the repository skills and the working rules. Start a new change with `openspec new` for any behavior change and keep the [behavior spec](openspec/specs/behavior-review/spec.md) current with it; the archived [task list](openspec/changes/archive/2026-11-28-local-behavior-review/tasks.md) shows how the first change was sliced. For scoping and implementing a slice use the reviewer-slice skill; for judging review quality against paired revisions use the review-quality skill; the reference-digest skill covers the optional local research checkouts. Run the checks above before reporting done; commit only when the change has been requested.
 
 ## License
 

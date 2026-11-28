@@ -1,0 +1,196 @@
+# behavior-review Specification
+
+## Purpose
+Define a local plugin that reviews uncommitted changes or traces a named behavior in a separate read-only session, states its own coverage, and records what it could not verify, without any infrastructure.
+
+## Requirements
+
+### Requirement: Review a local checkout
+The plugin SHALL review source without modifying the reviewed worktree or requiring another review tool, an SCM account, or a separately deployed review service. It MAY use the host's configured model.
+
+#### Scenario: Local-only repository
+- **WHEN** a developer requests a review in a Git checkout with no remote configured
+- **THEN** the plugin can review local code and return findings and coverage directly to the developer.
+
+### Requirement: Review the current diff in context
+The plugin SHALL account for staged, unstaged, and non-ignored untracked changes. It SHALL follow relevant callers, consumers, contracts, or tests beyond the diff when needed to establish impact. A diff finding SHALL identify what the change introduced, removed, or exposed.
+
+#### Scenario: An unchanged caller relies on removed behavior
+- **WHEN** a patch removes a fallback and an unchanged caller still passes the input that needed it
+- **THEN** the reviewer identifies the changed decision, cites the caller, and explains the before-and-after outcome.
+
+#### Scenario: The patches do not fit one review
+- **WHEN** the total size of the patches exceeds what one review can be given
+- **THEN** the change is split into batches, each within that size
+- **AND** two changed paths that reference each other's changed definitions are placed in the same batch
+- **AND** each batch is reviewed in its own read-only child session, at most three running at once
+- **AND** the result carries one numbering sequence across all batches with duplicates removed.
+
+#### Scenario: A gateway accepts one request at a time
+- **WHEN** the batch concurrency limit is set to 1
+- **THEN** the batches are reviewed one after another instead of concurrently.
+
+#### Scenario: A caller and the definition it calls changed in different batches
+- **WHEN** a file in one batch references a changed definition whose file is in another batch
+- **THEN** the first batch's review is given that definition's patch as context.
+
+#### Scenario: Changed paths share no links
+- **WHEN** no changed path references another's changed definitions
+- **THEN** batches are formed by directory, nearest common directory first, until each batch fits the size limit.
+
+#### Scenario: A batch fails
+- **WHEN** one batch times out or ends without a report
+- **THEN** the result names that batch and its paths as not reviewed, and the findings of the other batches are still returned.
+
+#### Scenario: Findings of all batches precede the batch lists
+- **WHEN** the batch results are merged into one result
+- **THEN** every batch's findings appear under one findings section that precedes every per-batch notes and not-verified list.
+
+### Requirement: The result states its coverage
+
+The plugin SHALL compute, from the selected inputs and not from the reviewer's text, a coverage line at the top of every diff result. It SHALL state the number of changed paths, how many were offered with their patch, how many were listed without a patch and for which reason, and the number of batches. Lists the plugin appends SHALL follow the reviewer's report under their own headings.
+
+#### Scenario: One file reviewed in a large diff
+- **WHEN** the diff changes 737 paths and the reviewer's report concerns one of them
+- **THEN** the first line of the result states that 737 paths changed and how many were offered with their patch
+- **AND** the finding count does not appear before that line.
+
+#### Scenario: Everything fits one review
+- **WHEN** every patch is offered to one review
+- **THEN** the coverage line states that all changed paths were offered and one batch ran.
+
+#### Scenario: An input was not reviewed
+- **WHEN** a changed file is excluded or cannot be inspected
+- **THEN** the report identifies the file and reason separately from reviewed files.
+
+### Requirement: Trace references of changed definitions
+The plugin SHALL extract the names of functions, types, and variables that a patch defines in recognized code files by line patterns, without a parser. It SHALL find references to each such name with a case-sensitive word-bounded search of the whole repository, including untracked files, and SHALL list the references to the reviewer as facts.
+
+#### Scenario: A reference outside the tracked change is listed
+- **WHEN** an unchanged or untracked file calls a definition the patch adds
+- **THEN** the fact list gives that caller's path and line to the reviewer.
+
+### Requirement: Judge each reference of a changed definition
+The reviewer SHALL state for each listed reference whether the change alters what that caller receives, and when it does not, name the guard or check that prevents the effect. The plugin SHALL append any listed reference that the report does not cite, with its path and line.
+
+#### Scenario: A reference outside the diff is cited
+- **WHEN** the change adds a definition and the search finds its caller in an unchanged file
+- **THEN** the reviewer states whether that caller's outcome changes and cites both sides of the handoff.
+
+#### Scenario: An uncited reference is appended
+- **WHEN** the report never cites a listed reference's `path:line`
+- **THEN** the plugin appends that reference to the report as not traced.
+
+### Requirement: Review a whole behavior without a diff
+The plugin SHALL accept a named workflow or a source entry point. It SHALL identify the trigger and expected observable result, then trace the handoffs needed to connect them. For each material handoff it SHALL cite source evidence connecting both sides, or mark the handoff unresolved. An open file or a count of files read SHALL NOT establish that a handoff was verified.
+
+#### Scenario: A request is processed asynchronously
+- **WHEN** a request enqueues work and a separate consumer persists the result
+- **THEN** a complete trace identifies the enqueue site, the matching consumer, and the write that establishes the result.
+
+#### Scenario: The consumer is unavailable
+- **WHEN** the reviewer can establish enqueueing but cannot identify the matching consumer
+- **THEN** it reports a partial trace ending at enqueueing, names the missing evidence, and does not conclude that persistence works or is broken.
+
+### Requirement: Separate defects from uncertainty
+Each reported defect SHALL identify a triggering condition, expected and actual behavior, concrete impact, and source locations supporting the claim. The reviewer SHALL check relevant downstream guards before reporting a defect. Unresolved assumptions SHALL be reported as gaps rather than confirmed defects.
+
+#### Scenario: A downstream guard prevents the suspected failure
+- **WHEN** the entry point appears to accept invalid input but a reachable guard rejects it before any incorrect effect
+- **THEN** the reviewer does not report that the invalid input reaches persistence.
+
+#### Scenario: The code is correct and could be hardened
+- **WHEN** the reviewed change behaves correctly for every caller the reviewer traced, and the reviewer sees a hardening idea, a style remark, or a fact about the code
+- **THEN** that item appears under the notes heading and is not numbered as a finding
+- **AND** the finding count excludes every numbered item under the notes, handoff, and not-verified headings.
+
+#### Scenario: A command the project defines fails
+- **WHEN** the reviewed change makes a command the project defines fail, such as its build, lint, test or migration
+- **THEN** the reviewer reports one finding naming the command and the file that makes it fail.
+
+### Requirement: Evaluate detection on paired revisions
+Evaluation SHALL use the same neutral review request on a faulty revision and its corrected counterpart. The acceptance record SHALL report whether the defect was found before the fix, whether it was incorrectly repeated after the fix, and which paths remained unresolved.
+
+#### Scenario: Localized document download
+- **WHEN** reviewing two isolated revisions with the same request to trace a localized document download
+- **THEN** the faulty result passes only if it explains, with source evidence, why a second locale receives the first locale's content
+- **AND** the corrected result passes only if it does not attribute that repaired defect to the corrected code.
+
+### Requirement: Report unexplained comments added by a diff
+When reviewing a diff, the reviewer SHALL report each comment the change adds that does not name why the comment exists, as a finding with its path and line. The reviewer SHALL NOT report added comments that name a workaround, an external-system constraint, an invariant, or an incident.
+
+#### Scenario: An added untagged comment is reported
+- **WHEN** a patch adds a comment line that gives no reason for the comment to exist
+- **THEN** the reviewer reports a finding citing that comment's path and line.
+
+#### Scenario: An added comment names an invariant
+- **WHEN** a patch adds a comment stating an invariant the code must not break
+- **THEN** the reviewer does not report that comment as a finding.
+
+### Requirement: Search the whole tree before reporting unused code
+Before reporting code as unused or dead, the reviewer SHALL search the whole repository for references, including tests, fixtures, configuration, and string or dynamic references.
+
+#### Scenario: A configuration reference keeps the code alive
+- **WHEN** a function has no direct call but is referenced by name in a configuration file
+- **THEN** the reviewer does not report that function as dead code.
+
+#### Scenario: The search contradicts an unused-code claim
+- **WHEN** a numbered finding calls a changed definition unused or dead while the plugin's reference search lists references for that definition
+- **THEN** the result appends those references, as `path:line`, against the claim and marks the claim as contradicted.
+
+### Requirement: Do not report a documented limitation as a defect
+A comment counts as a documented limitation only when it names both a known limit of the code and the condition under which the code must be revisited. When a change contains such a comment, the reviewer SHALL NOT report the named limit as a defect. When the reviewer can show that the revisit condition is already met in this repository, it SHALL report that as a finding.
+
+#### Scenario: A limit below its revisit condition
+- **WHEN** a change adds a comment naming a limit and a load threshold that no caller in the repository reaches
+- **THEN** the reviewer does not report the limit as a defect.
+
+#### Scenario: A caller meets the revisit condition
+- **WHEN** a change adds a comment naming a limit and a load threshold, and a caller in the repository exceeds that threshold
+- **THEN** the reviewer reports one finding citing that caller.
+
+#### Scenario: The result records a limit the reviewer accepted
+- **WHEN** the reviewer decides that no caller or input in the repository meets the revisit condition of a candidate limit comment
+- **THEN** the result lists that comment as a documented limit, with its path and line, under its own heading.
+
+### Requirement: Shape of the report
+The report SHALL open with a one-line verdict, SHALL number every finding across the whole review in one sequence without restarting between groups of work, and SHALL end with a list of what was not verified and why. Each finding SHALL be stated in one or two sentences with `path:line`. A finding in the security category SHALL be written in full prose covering trigger, consequence, and fix.
+
+#### Scenario: Two groups of work in one review
+- **WHEN** a review covers two groups of work
+- **THEN** findings are numbered 1..N in one sequence without restarting, and the report ends with the list of unresolved evidence.
+
+### Requirement: Verify only by reading
+The reviewer SHALL establish findings only from reading the repository. It SHALL NOT run code or tests, and SHALL NOT make network calls. Anything it cannot establish by reading SHALL be listed as not verified rather than reported as confirmed.
+
+#### Scenario: A suspicion needs a test run
+- **WHEN** a suspected defect can only be confirmed by running a test
+- **THEN** the reviewer lists it in the not-verified list instead of reporting it as a confirmed defect.
+
+### Requirement: Make read failures actionable
+When the reviewer cannot read something it needs, the report SHALL state what it looked for and what it found instead, so the developer does not have to guess.
+
+#### Scenario: A consumer is sought under a wrong directory name
+- **WHEN** the reviewer looks for a consumer under a directory name that does not exist
+- **THEN** the report names both the attempted path and the directory that does exist.
+
+### Requirement: Compare evaluation runs under identical loading
+When two reviewer configurations or two revisions are compared, each run SHALL load the same instruction files, skills, plugins, and tools, and the acceptance record SHALL list what each run could load.
+
+#### Scenario: One run loaded an instruction file the other did not
+- **WHEN** one compared run loaded an instruction file that the other run did not load
+- **THEN** the acceptance record reports the runs as not comparable.
+
+### Requirement: Declare the handoffs of a whole-behavior review
+For a whole-behavior review the plugin SHALL derive one verdict line from the report's declared handoffs: complete, partial, or not declared. When the reviewer declares none, the plugin SHALL ask it once, in the same restricted session, to state the verified and unresolved handoffs, and SHALL derive the verdict from that reply. A trace with no declared handoffs SHALL be reported as not verified.
+
+#### Scenario: The reviewer omits the handoff sections
+- **WHEN** the first report has neither handoff section
+- **THEN** the plugin asks the reviewer once for both sections and the returned text opens with a verdict derived from the reply.
+
+### Requirement: Never substitute the calling session for a failed review
+When a review times out, fails, or produces no report, the plugin SHALL return the failure together with an instruction not to review the changes in the calling session, because that session is not restricted to reading.
+
+#### Scenario: The review times out
+- **WHEN** the review exceeds its time limit and is stopped
+- **THEN** the tool result names the timeout, lists the inputs it was going to cover, and tells the calling session to report the failure instead of reviewing itself.
