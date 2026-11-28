@@ -74,3 +74,9 @@ test("the unused-code rule is present when a definition has no references", () =
   const definitions = [{ definition: { path: "src/export.ts", name: "runJob", line: 20 }, references: [] }];
   assert.ok(reviewPrompt([], [], definitions).includes("only when the search above found no reference"));
 });
+
+test("the prompts require a failed read to be reported with what exists instead", () => {
+  const rule = "When a read, glob or grep you needed fails or returns nothing, say in the Not verified section what path or pattern you tried and what does exist there instead";
+  assert.ok(reviewPrompt([], [], []).includes(rule));
+  assert.ok(batchReviewPrompt({ name: "a", inputs: [], context: [], omitted: new Set() }, 1, 1, [], [], []).includes(rule));
+});

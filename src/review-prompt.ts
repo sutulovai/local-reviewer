@@ -38,6 +38,7 @@ const REPORT_RULES = [
   `- End the report with a "## ${NOT_VERIFIED_HEADING_TEXT}" heading listing what you could not verify and why; do not present unverifiable claims as findings.`,
   "- Also report, with path and line, every comment the change adds that does not say why it exists (a workaround, an external-system constraint, an invariant, or an incident reference); phrase each such finding as a comment without a stated reason. Do not report comments that do say why.",
   "- When a changed file holds a credential, token or key, report its path and line and never write its value.",
+  "- When a read, glob or grep you needed fails or returns nothing, say in the Not verified section what path or pattern you tried and what does exist there instead.",
   "- Write no comments yourself.",
 ];
 
