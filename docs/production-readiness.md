@@ -12,16 +12,17 @@ Measured on a small model, one run being one observation. Full reports are kept 
 | The tool holds under use | 20 of 20 host processes exited by themselves; tree and index unchanged across five reviews; interruption left no child process |
 | The result states its coverage | Every diff result opens with a computed coverage line |
 | Known defects are named on real history | 15 of 18 faulty runs across nine pairs; none of 18 fixed runs repeated the bug |
+| Detection holds on repeat | Three real bug-fix commits, ten runs each: 10, 8 and 10 named the bug; the lint fix went from 7 of 15 to 9 of 10 to 10 of 10 across three series as the plugin began showing the reviewer the project's check commands |
 | Known defects are named on seeded cases | 28 of 28, eight languages |
 | A failing project command is reported | 12 of 12 on seeded cases; 2 of 5, 3 of 5 and 2 of 5 on one real reverted lint fix in three series, then 5 of 7 and 9 of 10 in two later series once the reviewer was shown the check commands defined in unchanged files |
 | Findings on unfamiliar repositories hold | 13 of 14 confirmed against the code on two repositories never reviewed before; none refuted |
 | A secret is reported without its value | 8 of 8 across two series; value absent from every result |
 | Batching widens coverage | A 438-path diff: 6 paths cited by one session, 52 to 69 by batches |
-| The caller finishes the tool call | Improved by the tool description; still not 100 percent |
+| The caller finishes the tool call | Improved by the tool description; still not 100 percent. In one run of the last 39 the calling session never invoked the tool and reported the failure
 
 ## What is not proven
 
-- **Repeatable findings.** On two real bug-fix commits every run of five named the break while the finding count moved between 2 and 5. On a third, a reverted lint fix, runs went from 7 of 15 to 9 of 10 once the reviewer was shown the project's check commands; one run in ten still reports nothing on a real break.
+- **Repeatable findings.** On two real bug-fix commits every run of five named the break while the finding count moved between 2 and 5. On a reverted lint fix, runs went from 7 of 15 to 9 of 10 to 10 of 10 across three series once the reviewer was shown the project's check commands; on a reverted test de-flake fix 2 of 10 runs named only part of the bug.
 - **Absence.** A reverted fix whose effect is only that something is missing is reported in 4 of 6 self-review pairs; the other two show document drift instead.
 - **Other repositories and models.** One real application repository, 36 seeded cases, one model. Python, Go, Rust and Kotlin on real code are untested.
 - **Adversarial inputs beyond those run.** A symlink out of the workspace is not read; a secret no longer reaches the report. File and branch names carrying instructions were not tried.
