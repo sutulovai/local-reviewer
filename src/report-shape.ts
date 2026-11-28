@@ -33,6 +33,8 @@ const CITATION = /(?=[A-Za-z0-9_./-]*[A-Za-z_./-])[A-Za-z0-9_./-]+:\d+/g;
 
 const NUMBERED_ITEM = /^\s*(?:\*\*)?(\d+)[.)]\s+/;
 
+const UNFIXED_ISSUES_HEADING = "Shape issues the reviewer did not fix";
+
 const FINDINGS_HEADING = /findings|defects|issues|problems/i;
 
 const HEADING = /^#{1,6}\s+/;
@@ -95,11 +97,17 @@ function findingsSectionLines(lines: readonly string[]): ReadonlySet<number> | n
   let seen = false;
   let preamble = true;
   for (let index = 0; index < lines.length; index += 1) {
-    const label = headingLabel(lines[index] ?? "");
+    const line = lines[index] ?? "";
+    const label = headingLabel(line);
     if (label !== null) {
       preamble = false;
+      const ownHeading = HEADING.test(line.trim()) || BOLD_LINE.test(line.trim());
       inside =
-        FINDINGS_HEADING.test(label) && !EXCLUDED_SECTION_HEADING.test(label) && !NOT_VERIFIED_HEADING.test(label);
+        ownHeading &&
+        label !== UNFIXED_ISSUES_HEADING.replace(/:$/, "") &&
+        FINDINGS_HEADING.test(label) &&
+        !EXCLUDED_SECTION_HEADING.test(label) &&
+        !NOT_VERIFIED_HEADING.test(label);
       seen ||= inside;
     }
     if (preamble || inside) section.add(index);
@@ -264,7 +272,7 @@ export function ensureNotVerifiedSection(report: string): string {
 export function unfixedIssuesBlock(issues: readonly ShapeIssue[]): string | null {
   if (issues.length === 0) return null;
   return [
-    "Shape issues the reviewer did not fix:",
+    `${UNFIXED_ISSUES_HEADING}:`,
     ...issues.map((issue) => `- ${issue.code}: ${issue.detail}`),
   ].join("\n");
 }

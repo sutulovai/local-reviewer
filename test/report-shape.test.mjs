@@ -664,3 +664,36 @@ test("numbered findings under a defects or issues heading count as findings", ()
     );
   }
 });
+
+test("numbered findings before the headings still count when the result carries the shape-issues block", () => {
+  const report = [
+    "Review: two defects found.",
+    "",
+    "Shape issues the reviewer did not fix:",
+    "- no_numbered_findings: the report states findings without numbering them",
+    "",
+    "## Batch: src/a",
+    "",
+    "1. `src/a.ts:5` drops the deadline guard, so a stalled request never rejects.",
+    "",
+    "Notes (not findings):",
+    "",
+    "- The stored format is correct.",
+    "",
+    "Not verified:",
+    "",
+    "- Nothing else came up.",
+    "",
+    "## Batch: src/b",
+    "",
+    "2. `src/b.ts:6` drops the retry.",
+    "",
+    "Not verified:",
+    "",
+    "- Nothing else came up.",
+  ].join("\n");
+  assert.deepEqual(
+    numberedFindings(report).map((finding) => finding.number),
+    [1, 2],
+  );
+});
