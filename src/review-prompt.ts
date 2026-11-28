@@ -37,6 +37,7 @@ const REPORT_RULES = [
   "- Follow affected callers and consumers outside the diff when needed to establish impact, and cite the evidence you found.",
   `- End the report with a "## ${NOT_VERIFIED_HEADING_TEXT}" heading listing what you could not verify and why; do not present unverifiable claims as findings.`,
   "- Also report, with path and line, every comment the change adds that does not say why it exists (a workaround, an external-system constraint, an invariant, or an incident reference); phrase each such finding as a comment without a stated reason. Do not report comments that do say why.",
+  "- When a changed file holds a credential, token or key, report its path and line and never write its value.",
   "- Write no comments yourself.",
 ];
 

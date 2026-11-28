@@ -46,3 +46,9 @@ test("the diff prompts count a failing project command as a finding", () => {
   assert.ok(reviewPrompt([], [], []).includes(rule));
   assert.ok(batchReviewPrompt({ name: "a", inputs: [], context: [], omitted: new Set() }, 1, 1, [], [], []).includes(rule));
 });
+
+test("the prompts forbid writing a secret's value into the report", () => {
+  const rule = "When a changed file holds a credential, token or key, report its path and line and never write its value";
+  assert.ok(reviewPrompt([], [], []).includes(rule));
+  assert.ok(batchReviewPrompt({ name: "a", inputs: [], context: [], omitted: new Set() }, 1, 1, [], [], []).includes(rule));
+});
