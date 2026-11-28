@@ -639,3 +639,28 @@ test("findings spread over several findings sections are all counted", () => {
     [1, 2],
   );
 });
+
+test("numbered findings under a defects or issues heading count as findings", () => {
+  for (const heading of ["## Defects", "## Issues", "## Problems found"]) {
+    const report = [
+      "Review: one defect found.",
+      "",
+      "## Findings",
+      "",
+      "None in the changed files.",
+      "",
+      heading,
+      "",
+      "1. `src/a.ts:1` returns null to its caller.",
+      "",
+      "## Not verified",
+      "",
+      "- Nothing else came up.",
+    ].join("\n");
+    assert.deepEqual(
+      numberedFindings(report).map((finding) => finding.number),
+      [1],
+      heading,
+    );
+  }
+});

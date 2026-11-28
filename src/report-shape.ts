@@ -33,7 +33,7 @@ const CITATION = /(?=[A-Za-z0-9_./-]*[A-Za-z_./-])[A-Za-z0-9_./-]+:\d+/g;
 
 const NUMBERED_ITEM = /^\s*(?:\*\*)?(\d+)[.)]\s+/;
 
-const FINDINGS_HEADING = /findings/i;
+const FINDINGS_HEADING = /findings|defects|issues|problems/i;
 
 const HEADING = /^#{1,6}\s+/;
 
@@ -93,14 +93,16 @@ function findingsSectionLines(lines: readonly string[]): ReadonlySet<number> | n
   const section = new Set<number>();
   let inside = false;
   let seen = false;
+  let preamble = true;
   for (let index = 0; index < lines.length; index += 1) {
     const label = headingLabel(lines[index] ?? "");
     if (label !== null) {
+      preamble = false;
       inside =
         FINDINGS_HEADING.test(label) && !EXCLUDED_SECTION_HEADING.test(label) && !NOT_VERIFIED_HEADING.test(label);
       seen ||= inside;
     }
-    if (inside) section.add(index);
+    if (preamble || inside) section.add(index);
   }
   return seen ? section : null;
 }
