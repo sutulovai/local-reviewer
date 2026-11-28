@@ -216,11 +216,19 @@ When a change touches source code or a configuration file of the project, the re
 - **THEN** the reviewer states that the change cannot make any project command fail.
 
 ### Requirement: List the project commands a change can affect
-The plugin SHALL list to the reviewer, as facts, the command definitions the change touches with where each is defined, and for each changed source file the commands of the nearest command-definition file up from its directory, reading no further than the first one found. Commands of a definition file the change does not touch SHALL be marked as defined in an unchanged file. When nothing is found, the list SHALL name the changed configuration files and say the commands were not read.
+The plugin SHALL list to the reviewer, as facts, only the check commands that the change can affect: those defined in files the change touches, and for each changed source file those of the nearest command-definition file up from its directory, reading no further than the first one found. A definition file the change does not touch SHALL be marked as unchanged. When nothing is found, the list SHALL name the changed configuration files and say the commands were not read.
+
+#### Scenario: Which commands count as check commands
+- **WHEN** a definition file declares `lint`, `test:unit`, `dev`, `preview` and `test:watch`
+- **THEN** only `lint` and `test:unit` are listed: a command counts when its name contains lint, test, build, type check, check, validate, verify, format, migrate or compile, and not watch, serve, dev, start or preview.
+
+#### Scenario: A definition file declares a development command and a check command
+- **WHEN** a definition file the change touches, or the nearest definition file of a changed source file, declares both `dev` and `lint`
+- **THEN** only the `lint` command is listed to the reviewer.
 
 #### Scenario: A command defined in an unchanged file reads the changed sources
 - **WHEN** the change touches source files under a directory whose own command-definition file is unchanged
-- **THEN** the fact list includes the commands defined in that nearest definition file, marked as defined in an unchanged file
+- **THEN** the fact list includes the check commands defined in that nearest definition file, marked as defined in an unchanged file
 - **AND** the prompt states that these commands read the changed files although their definitions did not change.
 
 #### Scenario: Two packages, each changed file lists only its own commands
@@ -242,4 +250,3 @@ The plugin SHALL append to the result, under its own heading, each listed comman
 #### Scenario: A listed command never appears in the report
 - **WHEN** the report never mentions a listed command's name
 - **THEN** the result appends that command under its own heading, capped like the other appended lists.
-

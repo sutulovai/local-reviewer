@@ -28,3 +28,8 @@ No interface change: `projectCommandFacts` keeps its signature and callers. Test
 # Open Questions
 
 None.
+
+
+## Measured effect
+
+Ten identical runs on the reverted lint fix named the failing command in 9. Pooled over the three series since commands were shown to the reviewer: 16 of 25, against 7 of 15 before. One miss gave the verdict "no defects found, no command can fail", the same wrong claim as every earlier miss. The appended list of commands the report did not mention was empty in all 18 runs of the series. In one run the reviewer wrote the finding as a heading (`## Finding 1`) instead of a numbered line: the result's count and a later recount of the saved text disagree by one for that run.

@@ -7,4 +7,4 @@
 - [x] One sentence in REVIEW-REFERENCE.md where the command facts are described.
 - [x] Run `npm test`, `npm run build`, `python3 -B scripts/check.py`, and `openspec validate --all --strict`.
   248 tests pass (3 skipped live-host tests); build clean; check.py passes; openspec validate --all --strict passes.
-- [ ] Measure on the reverted lint fix, seven runs, against 5 of 7.
+- [x] Measure on the reverted lint fix, ten runs: 9 of 10 named the failing command (5 of 7 in the previous series; 7 of 15 pooled before the command facts existed). The appended list of commands the report did not mention was empty in all 18 runs of the series.

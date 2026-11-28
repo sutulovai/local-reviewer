@@ -13,7 +13,7 @@ Measured on a small model, one run being one observation. Full reports are kept 
 | The result states its coverage | Every diff result opens with a computed coverage line |
 | Known defects are named on real history | 15 of 18 faulty runs across nine pairs; none of 18 fixed runs repeated the bug |
 | Known defects are named on seeded cases | 28 of 28, eight languages |
-| A failing project command is reported | 12 of 12 on seeded cases; 2 of 5, 3 of 5 and 2 of 5 on one real reverted lint fix in three series, then 5 of 7 once the reviewer was shown the commands defined in unchanged files |
+| A failing project command is reported | 12 of 12 on seeded cases; 2 of 5, 3 of 5 and 2 of 5 on one real reverted lint fix in three series, then 5 of 7 and 9 of 10 in two later series once the reviewer was shown the check commands defined in unchanged files |
 | Findings on unfamiliar repositories hold | 13 of 14 confirmed against the code on two repositories never reviewed before; none refuted |
 | A secret is reported without its value | 8 of 8 across two series; value absent from every result |
 | Batching widens coverage | A 438-path diff: 6 paths cited by one session, 52 to 69 by batches |
@@ -21,7 +21,7 @@ Measured on a small model, one run being one observation. Full reports are kept 
 
 ## What is not proven
 
-- **Repeatable findings.** Five identical runs on one faulty diff gave 1, 1, 1, 0 and 0 findings; two runs reported nothing on a real break. On two other commits every run named the break while the count moved between 2 and 5.
+- **Repeatable findings.** On two real bug-fix commits every run of five named the break while the finding count moved between 2 and 5. On a third, a reverted lint fix, runs went from 7 of 15 to 9 of 10 once the reviewer was shown the project's check commands; one run in ten still reports nothing on a real break.
 - **Absence.** A reverted fix whose effect is only that something is missing is reported in 4 of 6 self-review pairs; the other two show document drift instead.
 - **Other repositories and models.** One real application repository, 36 seeded cases, one model. Python, Go, Rust and Kotlin on real code are untested.
 - **Adversarial inputs beyond those run.** A symlink out of the workspace is not read; a secret no longer reaches the report. File and branch names carrying instructions were not tried.
