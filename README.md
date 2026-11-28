@@ -143,6 +143,7 @@ CI (the [Contributor checks workflow](.github/workflows/check.yml)) runs `npm ci
 - A commit made while a review runs is not detected; the result describes the inputs selected at the start and does not say the tree changed.
 - Detection is not repeatable on a small model: five identical runs on one faulty diff gave 4, 4, 1, 1 and 0 findings.
 - The host cuts a tool result at about fifty thousand characters before the calling session sees it. A review of 35 batches reached the caller as its first 14; the coverage line still states the true batch count and finding count.
+- The ten-minute limit is per batch, so a review of many batches run one after another takes as long as the batches add up to: 28 batches took 31 minutes and 35 took 49 on a 438-path diff.
 - The reviewer reads only; anything needing execution or network access must appear in the report as not verified.
 - Shape checks are textual: they cannot judge whether a finding is true, only whether the report states it in the required shape.
 - Security findings are exempt from the three-sentence and 600-character caps, so a rambling security finding passes the shape check; non-security findings over the caps are listed as `overlong_finding`.
