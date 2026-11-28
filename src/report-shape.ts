@@ -153,6 +153,40 @@ export function findingCitation(text: string): string | null {
   return text.match(CITATION)?.[0] ?? null;
 }
 
+const LINE_ITEM = String.raw`(?:\d+(?:-\d*)?|-\d+)`;
+
+const LINE_LIST = `${LINE_ITEM}(?:\\s*,\\s*${LINE_ITEM})*`;
+
+const PATH_CHARACTER = "[A-Za-z0-9_./-]";
+
+function lineListCovers(list: string, line: number): boolean {
+  for (const raw of list.split(",")) {
+    const item = raw.trim();
+    const dash = item.indexOf("-");
+    if (dash < 0) {
+      if (Number.parseInt(item, 10) === line) return true;
+      continue;
+    }
+    if (dash === 0) {
+      if (line <= Number.parseInt(item.slice(1), 10)) return true;
+      continue;
+    }
+    const start = Number.parseInt(item.slice(0, dash), 10);
+    const end = item.length > dash + 1 ? Number.parseInt(item.slice(dash + 1), 10) : null;
+    if (end === null ? line >= start : start <= line && line <= end) return true;
+  }
+  return false;
+}
+
+export function cites(report: string, path: string, line: number): boolean {
+  const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(`(?<!${PATH_CHARACTER})${escaped}:(${LINE_LIST})`, "g");
+  for (const match of report.matchAll(pattern)) {
+    if (lineListCovers(match[1] ?? "", line)) return true;
+  }
+  return false;
+}
+
 export interface BatchReportParts {
   readonly verdict: string;
   readonly findings: readonly NumberedFinding[];

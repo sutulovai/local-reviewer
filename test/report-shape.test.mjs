@@ -14,6 +14,7 @@ const {
   NOT_FINDINGS_HEADING_TEXT,
   hasNotVerifiedSection,
   composeShapedReport,
+  cites,
 } = await import("../dist/report-shape.js");
 
 const { reviewPrompt } = await import("../dist/review-prompt.js");
@@ -696,4 +697,58 @@ test("numbered findings before the headings still count when the result carries 
     numberedFindings(report).map((finding) => finding.number),
     [1, 2],
   );
+});
+
+test("cites counts the exact line", () => {
+  assert.equal(cites("see src/a.ts:12 now", "src/a.ts", 12), true);
+});
+
+test("cites counts a line inside a cited range", () => {
+  assert.equal(cites("OperatorAsk.kt:146-152", "OperatorAsk.kt", 150), true);
+  assert.equal(cites("OperatorAsk.kt:146-152", "OperatorAsk.kt", 146), true);
+  assert.equal(cites("OperatorAsk.kt:146-152", "OperatorAsk.kt", 152), true);
+});
+
+test("cites rejects a line outside every cited range", () => {
+  assert.equal(cites("OperatorAsk.kt:146-152", "OperatorAsk.kt", 145), false);
+  assert.equal(cites("OperatorAsk.kt:146-152", "OperatorAsk.kt", 153), false);
+});
+
+test("cites reads open ranges in both directions", () => {
+  assert.equal(cites("OperatorAsk.kt:147-", "OperatorAsk.kt", 150), true);
+  assert.equal(cites("OperatorAsk.kt:147-", "OperatorAsk.kt", 100), false);
+  assert.equal(cites("OperatorAsk.kt:-150", "OperatorAsk.kt", 100), true);
+  assert.equal(cites("OperatorAsk.kt:-150", "OperatorAsk.kt", 200), false);
+});
+
+test("cites reads a comma list, with or without spaces after the commas", () => {
+  assert.equal(cites("file.ts:12, 15", "file.ts", 15), true);
+  assert.equal(cites("file.ts:12,15", "file.ts", 15), true);
+  assert.equal(cites("file.ts:12, 15", "file.ts", 13), false);
+  assert.equal(cites("file.ts:12, 15-20, 30", "file.ts", 18), true);
+  assert.equal(cites("file.ts:12, 15-20, 30", "file.ts", 25), false);
+});
+
+test("cites rejects another path", () => {
+  assert.equal(cites("src/b.ts:12", "src/a.ts", 12), false);
+});
+
+test("cites keeps the path word-bounded on the left", () => {
+  assert.equal(cites("b/a/x.ts:12", "a/x.ts", 12), false);
+  assert.equal(cites("src/a/x.ts:12", "a/x.ts", 12), false);
+  assert.equal(cites("`a/x.ts:12`", "a/x.ts", 12), true);
+  assert.equal(cites("(a/x.ts:12)", "a/x.ts", 12), true);
+  assert.equal(cites("a/x.ts:12", "a/x.ts", 12), true);
+  assert.equal(cites("see a/x.ts:12", "a/x.ts", 12), true);
+});
+
+test("cites requires a line list after the path", () => {
+  assert.equal(cites("a/x.ts without a line", "a/x.ts", 12), false);
+  assert.equal(cites("a/x.ts:", "a/x.ts", 12), false);
+  assert.equal(cites("a/x.ts at line 12", "a/x.ts", 12), false);
+});
+
+test("cites checks every occurrence of the path", () => {
+  assert.equal(cites("a/x.ts:3 then a/x.ts:20-25", "a/x.ts", 22), true);
+  assert.equal(cites("a/x.ts:3 then a/x.ts:20-25", "a/x.ts", 10), false);
 });

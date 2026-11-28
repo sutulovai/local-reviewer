@@ -387,6 +387,58 @@ test("limitsAgainstSpec counts only numbered findings that cite a candidate and 
   );
 });
 
+test("limitsAgainstSpec counts a finding that cites a candidate by a range and names the spec", () => {
+  const ranged = findingReport(
+    1,
+    "src/export.ts:5-9 caps entries at 100, but the specification requires keeping every entry; the change must update the limit or the specification.",
+  );
+  assert.deepEqual(limitsAgainstSpec(ranged, [LIMIT_COMMENT]), [LIMIT_COMMENT]);
+  assert.deepEqual(
+    limitsAgainstSpec(
+      findingReport(1, "src/export.ts:8-9 caps entries at 100, but the specification requires keeping every entry."),
+      [LIMIT_COMMENT],
+    ),
+    [],
+  );
+});
+
+test("a candidate limit cited by a range in a finding is not listed as an accepted limit and an uncited one still is", () => {
+  const ranged = [
+    "Review: one defect found.",
+    "",
+    "## Findings",
+    "",
+    "1. The comment block at src/export.ts:5-9 states a limit of 100 entries, but the load script at src/load.ts:40 pushes 500 entries, so the revisit condition is met and exports silently truncate.",
+    "",
+    "## Not verified",
+    "",
+    "- Nothing else came up.",
+  ].join("\n");
+  const uncited = { path: "src/other.ts", line: 7, text: "known limitation: at most 100 entries; revisit when the UI supports pagination" };
+  const composed = composeDiffResult(ranged, [LIMIT_COMMENT, uncited], [], [], "Reviewed by p/m in a read-only session.");
+  assert.equal(composed.includes("- src/export.ts:7"), false);
+  assert.ok(limitList(composed).includes("- src/other.ts:7"));
+});
+
+test("a limit reported against a spec through a range citation adds the one spec line and is not listed as accepted", () => {
+  const ranged = [
+    "Review: one finding.",
+    "",
+    "## Findings",
+    "",
+    "1. src/export.ts:5-9 states a limit of 100 entries, but the spec at openspec/specs/export/spec.md:12 requires every export to keep all entries; the limit and the spec disagree, and the change must update the limit or the spec.",
+    "",
+    "## Not verified",
+    "",
+    "- Nothing else came up.",
+  ].join("\n");
+  const composed = composeDiffResult(ranged, [LIMIT_COMMENT], [], [], "Reviewed by p/m in a read-only session.");
+  const list = limitList(composed);
+  assert.ok(list.includes(LIMIT_VS_SPEC_LINE));
+  assert.equal(list.split("\n").filter((line) => line === "- src/export.ts:7").length, 0);
+  assert.equal(composed.split(LIMIT_VS_SPEC_LINE).length - 1, 1);
+});
+
 const CLAIM_DEFINITIONS = [
   {
     definition: { path: "src/jobs.ts", name: "runJob", line: 20 },
@@ -521,6 +573,13 @@ test("claim lines cap at twenty entries", () => {
   const list = claimList(composed);
   assert.equal(list.split("\n").filter((line) => line.startsWith("- Finding ")).length, 20);
   assert.ok(list.includes("- … and 2 more not shown."));
+});
+
+test("an unused-code claim does not depend on how the report cites the definition", () => {
+  const report = findingReport(1, "The block at src/jobs.ts:18-22 makes runJob unused.");
+  assert.equal(unusedCodeClaims(report, CLAIM_DEFINITIONS).length, 1);
+  const exact = findingReport(1, "src/jobs.ts:20 runJob is unused.");
+  assert.equal(unusedCodeClaims(exact, CLAIM_DEFINITIONS).length, 1);
 });
 
 const COMMAND_FACTS = {

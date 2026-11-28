@@ -6,7 +6,7 @@ import { untracedDefinitions } from "./changed-definitions.js";
 import { MAX_TOTAL_PATCH_CHARS, patchesOverBudget } from "./review-prompt.js";
 import type { ProjectCommandFacts } from "./project-commands.js";
 import { unmentionedCommands } from "./project-commands.js";
-import { composeShapedReport, numberedFindings } from "./report-shape.js";
+import { composeShapedReport, cites, numberedFindings } from "./report-shape.js";
 import type { ReviewInput } from "./review-selection.js";
 
 export interface CoverageCounts {
@@ -140,7 +140,7 @@ function acceptedLimits(report: string, commentLines: readonly AddedComment[]): 
   if (candidates.length === 0) return [];
   const findings = numberedFindings(report);
   return candidates.filter(
-    (limit) => !findings.some((finding) => finding.text.includes(`${limit.path}:${limit.line}`)),
+    (limit) => !findings.some((finding) => cites(finding.text, limit.path, limit.line)),
   );
 }
 
@@ -153,8 +153,7 @@ export function limitsAgainstSpec(
   const findings = numberedFindings(report);
   return candidateLimitComments(commentLines).filter((limit) =>
     findings.some(
-      (finding) =>
-        finding.text.includes(`${limit.path}:${limit.line}`) && SPEC_DISAGREEMENT.test(finding.text),
+      (finding) => cites(finding.text, limit.path, limit.line) && SPEC_DISAGREEMENT.test(finding.text),
     ),
   );
 }

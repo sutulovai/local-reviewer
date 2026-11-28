@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { addedCommentLocations, candidateLimitComments } = await import("../dist/comment-lines.js");
+const { addedCommentLocations, candidateLimitComments, unaddressedComments } = await import("../dist/comment-lines.js");
 
 test("collects added comment lines and skips added code", () => {
   const patch = [
@@ -146,4 +146,16 @@ test("a limit and its condition on separate added lines are not candidates", () 
     { path: "src/sync.ts", line: 4, text: "revisit when the exporter needs XML" },
   ];
   assert.deepEqual(candidateLimitComments(comments), []);
+});
+
+test("a comment cited inside a range is addressed and an uncited one is still listed", () => {
+  const comments = [
+    { path: "src/a.ts", line: 12, text: "// note" },
+    { path: "src/a.ts", line: 30, text: "// other" },
+  ];
+  const report = "1. src/a.ts:10-15 removes the guard, so the note no longer holds.";
+  assert.deepEqual(unaddressedComments(report, comments), [{ path: "src/a.ts", line: 30, text: "// other" }]);
+  assert.deepEqual(unaddressedComments("cites src/a.ts:12 only", comments), [
+    { path: "src/a.ts", line: 30, text: "// other" },
+  ]);
 });

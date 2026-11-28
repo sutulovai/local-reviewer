@@ -89,6 +89,10 @@ The reviewer SHALL state for each listed reference whether the change alters wha
 - **WHEN** the report never cites a listed reference's `path:line`
 - **THEN** the plugin appends that reference to the report as not traced.
 
+#### Scenario: A reference cited inside a line range
+- **WHEN** the report cites a listed reference's path followed by a line list that contains the reference's line, alone or inside a range
+- **THEN** the plugin counts the reference as cited and appends nothing for it.
+
 ### Requirement: Review a whole behavior without a diff
 The plugin SHALL accept a named workflow or a source entry point. It SHALL identify the trigger and expected observable result, then trace the handoffs needed to connect them. For each material handoff it SHALL cite source evidence connecting both sides, or mark the handoff unresolved. An open file or a count of files read SHALL NOT establish that a handoff was verified.
 
@@ -174,6 +178,12 @@ A comment counts as a documented limitation only when it names both a known limi
 - **THEN** the reviewer reports one finding stating that the limit and the spec disagree and which of the two the change must update
 - **AND** the comment is not listed as a documented limit whose condition is not met
 - **AND** the result adds one line under the documented-limits list.
+
+#### Scenario: A limit reported against a spec through a range citation
+- **WHEN** a numbered finding cites a documented-limit candidate's path followed by a line range that covers the comment's line and names a requirement in the repository's specifications
+- **THEN** the finding counts as reporting the limit against the spec
+- **AND** the comment is not listed as a documented limit whose condition is not met
+- **AND** the result adds the one limit-against-spec line under the documented-limits list.
 
 ### Requirement: Shape of the report
 The report SHALL open with a one-line verdict, SHALL number every finding across the whole review in one sequence without restarting between groups of work, and SHALL end with a list of what was not verified and why. Each finding SHALL be stated in one or two sentences with `path:line`. A finding in the security category SHALL be written in full prose covering trigger, consequence, and fix.

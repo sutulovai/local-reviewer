@@ -169,6 +169,23 @@ test("untracedDefinitions returns references the report does not cite", () => {
   assert.deepEqual(untracedDefinitions("cites app.py:3 and calc.py:5", traced), []);
 });
 
+test("a reference cited inside a range is traced and an uncited one is still listed", () => {
+  const traced = [
+    {
+      definition: { path: "calc.py", name: "add", line: 1 },
+      references: [{ path: "app.py", line: 3 }, { path: "app.py", line: 30 }],
+    },
+  ];
+  const report = "the caller at app.py:1-5 receives the new sum";
+  assert.deepEqual(untracedDefinitions(report, traced), [
+    {
+      definition: { path: "calc.py", name: "add", line: 1 },
+      references: [{ path: "app.py", line: 30 }],
+    },
+  ]);
+  assert.deepEqual(untracedDefinitions("app.py:3 and app.py:30", traced), []);
+});
+
 test("finds unchanged references across files and skips non-word hits and node_modules", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "local-reviewer-defs-"));
   try {

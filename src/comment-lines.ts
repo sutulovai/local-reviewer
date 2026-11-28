@@ -1,3 +1,5 @@
+import { cites } from "./report-shape.js";
+
 export interface AddedComment {
   readonly path: string;
   readonly line: number;
@@ -79,5 +81,5 @@ export function candidateLimitComments(comments: readonly AddedComment[]): reado
 }
 
 export function unaddressedComments(report: string, comments: readonly AddedComment[]): readonly AddedComment[] {
-  return comments.filter((comment) => !report.includes(`${comment.path}:${comment.line}`));
+  return comments.filter((comment) => !cites(report, comment.path, comment.line));
 }

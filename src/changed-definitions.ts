@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { HASH_COMMENT_EXTENSIONS, SLASH_COMMENT_EXTENSIONS } from "./comment-lines.js";
+import { cites } from "./report-shape.js";
 
 const run = promisify(execFile);
 
@@ -183,7 +184,7 @@ export function untracedDefinitions(
   return traced
     .map((entry) => ({
       definition: entry.definition,
-      references: entry.references.filter((reference) => !report.includes(`${reference.path}:${reference.line}`)),
+      references: entry.references.filter((reference) => !cites(report, reference.path, reference.line)),
     }))
     .filter((entry) => entry.references.length > 0);
 }
