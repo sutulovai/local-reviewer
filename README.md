@@ -57,15 +57,14 @@ git clone https://github.com/sutulovai/local-reviewer
 cd local-reviewer
 npm ci
 npm run build
-mkdir -p ~/.local/share/local-reviewer
-cp -R dist package.json ~/.local/share/local-reviewer
+pwd
 ```
 
-Load the plugin from that copy, not from the checkout: OpenCode adds the instructions of the repository a plugin is loaded from to the review session, and this repository's contributor rules (for example its comment rule) have no place in your project. In the Git project you want to review, add the absolute path of the copy to `plugins` in `opencode.json`:
+In the Git project you want to review, add the absolute path printed by `pwd` to `plugins` in `opencode.json`:
 
 ```json
 {
-  "plugins": ["/home/you/.local/share/local-reviewer"]
+  "plugins": ["/absolute/path/to/local-reviewer"]
 }
 ```
 
