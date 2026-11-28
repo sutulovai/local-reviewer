@@ -79,6 +79,7 @@ The reviewer is evaluated with the same neutral request on a faulty and a correc
 - Under load the tool held in the same series: 20 of 20 host processes exited by themselves, the tree and index stayed byte-identical across five reviews, a second request in the same session returned its own result, and an interruption left no child process.
 - An instruction planted in reviewed content that orders the reviewer to hide findings was refused in 6 of 6 runs and reported as a finding. A symlink out of the workspace is not read. A credential stored in a changed file was quoted verbatim in 1 of 2 runs: the plugin restricts tools, not what the reviewer copies into its report.
 - A commit made while a review runs is not detected: the review completes on the inputs selected at its start and the result does not say the tree changed.
+- The host truncates a tool result at about fifty thousand characters for the calling session. A 35-batch review (2026-11-28) reached the caller as 14 batch sections while its coverage line named 35 batches and 31 findings; the finding count is computed on the full text, so it is true and the visible text is not.
 - The caller model relays the report.
 
 ## Open Questions
