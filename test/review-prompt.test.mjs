@@ -52,3 +52,25 @@ test("the prompts forbid writing a secret's value into the report", () => {
   assert.ok(reviewPrompt([], [], []).includes(rule));
   assert.ok(batchReviewPrompt({ name: "a", inputs: [], context: [], omitted: new Set() }, 1, 1, [], [], []).includes(rule));
 });
+
+const DEFINITIONS_WITH_REFERENCES = [
+  { definition: { path: "src/export.ts", name: "runJob", line: 20 }, references: [{ path: "src/other.ts", line: 3 }] },
+];
+
+test("the prompts tie unused-code claims to the reference search in the facts", () => {
+  const rule = "Report a definition as unused or dead only when the search above found no reference for it anywhere in the repository, including tests, fixtures, configuration, and string references";
+  const override = "a definition the search lists with references is not unused, and your own narrower reading does not override the search";
+  const diffPrompt = reviewPrompt([], [], DEFINITIONS_WITH_REFERENCES);
+  const definitionsAt = diffPrompt.indexOf("Changed definitions and their references");
+  assert.ok(diffPrompt.includes(rule));
+  assert.ok(diffPrompt.includes(override));
+  assert.ok(diffPrompt.indexOf(rule) > definitionsAt);
+  const batchPrompt = batchReviewPrompt(batch(["src/export.ts"]), 1, 2, [], DEFINITIONS_WITH_REFERENCES, []);
+  assert.ok(batchPrompt.includes(rule));
+  assert.ok(batchPrompt.includes(override));
+});
+
+test("the unused-code rule is present when a definition has no references", () => {
+  const definitions = [{ definition: { path: "src/export.ts", name: "runJob", line: 20 }, references: [] }];
+  assert.ok(reviewPrompt([], [], definitions).includes("only when the search above found no reference"));
+});

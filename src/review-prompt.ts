@@ -76,6 +76,7 @@ function definitionsBlock(definitions: readonly TracedDefinition[]): string[] {
   }
   lines.push(
     "For each listed reference, state in the report whether this change alters what that caller receives; when it does not, name the guard or check that prevents the effect.",
+    "Report a definition as unused or dead only when the search above found no reference for it anywhere in the repository, including tests, fixtures, configuration, and string references; a definition the search lists with references is not unused, and your own narrower reading does not override the search.",
   );
   return lines;
 }

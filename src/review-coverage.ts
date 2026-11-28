@@ -1,6 +1,7 @@
 import type { AddedComment } from "./comment-lines.js";
 import { candidateLimitComments, unaddressedComments } from "./comment-lines.js";
 import type { TracedDefinition } from "./changed-definitions.js";
+import type { ChangedDefinition, DefinitionReference } from "./changed-definitions.js";
 import { untracedDefinitions } from "./changed-definitions.js";
 import { MAX_TOTAL_PATCH_CHARS, patchesOverBudget } from "./review-prompt.js";
 import { composeShapedReport, numberedFindings } from "./report-shape.js";
@@ -88,6 +89,50 @@ function cappedUntracedEntries(untraced: readonly TracedDefinition[]): readonly 
 
 export const DOCUMENTED_LIMITS_HEADING = "Documented limits not reported as defects";
 
+export const UNUSED_CODE_CLAIMS_HEADING = "Unused-code claims checked against the whole-repository reference search";
+
+const UNUSED_CODE_TERMS = /\b(?:unused|dead|never called|unreferenced|not referenced|no caller)\b/i;
+
+const MAX_CLAIM_REFERENCES_SHOWN = 5;
+
+export interface UnusedCodeClaim {
+  readonly finding: number;
+  readonly definition: ChangedDefinition;
+  readonly references: readonly DefinitionReference[];
+}
+
+function namesDefinition(text: string, name: string): boolean {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![\\w$])${escaped}(?![\\w$])`).test(text);
+}
+
+export function unusedCodeClaims(
+  report: string,
+  traced: readonly TracedDefinition[],
+): readonly UnusedCodeClaim[] {
+  const claims: UnusedCodeClaim[] = [];
+  for (const finding of numberedFindings(report)) {
+    if (UNUSED_CODE_TERMS.test(finding.text) === false) continue;
+    for (const entry of traced) {
+      if (namesDefinition(finding.text, entry.definition.name)) {
+        claims.push({ finding: finding.number, definition: entry.definition, references: entry.references });
+      }
+    }
+  }
+  return claims;
+}
+
+function claimLine(claim: UnusedCodeClaim): string {
+  const { finding, definition, references } = claim;
+  const claimPart = `- Finding ${finding} calls ${definition.name} at ${definition.path}:${definition.line} unused or dead`;
+  if (references.length === 0) return `${claimPart}; the search lists no references.`;
+  const shown = references
+    .slice(0, MAX_CLAIM_REFERENCES_SHOWN)
+    .map((reference) => `${reference.path}:${reference.line}`)
+    .join(", ");
+  return `${claimPart}; the search lists ${references.length} reference${references.length === 1 ? "" : "s"}: ${shown}; contradicted.`;
+}
+
 function acceptedLimits(report: string, commentLines: readonly AddedComment[]): readonly AddedComment[] {
   const candidates = candidateLimitComments(commentLines);
   if (candidates.length === 0) return [];
@@ -123,6 +168,10 @@ export function composeDiffResult(
   }
   if (untraced.length > 0) {
     content += `\n\nChanged definitions the reviewer did not trace:\n${cappedUntracedEntries(untraced).join("\n")}`;
+  }
+  const claims = unusedCodeClaims(report, tracedDefinitions);
+  if (claims.length > 0) {
+    content += `\n\n${UNUSED_CODE_CLAIMS_HEADING}:\n${cappedEntries(claims.map(claimLine)).join("\n")}`;
   }
   if (excluded.length > 0) {
     content += `\n\nExcluded inputs (not reviewed):\n${cappedEntries(

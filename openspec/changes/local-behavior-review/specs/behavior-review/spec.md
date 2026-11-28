@@ -129,6 +129,10 @@ Before reporting code as unused or dead, the reviewer SHALL search the whole rep
 - **WHEN** a function has no direct call but is referenced by name in a configuration file
 - **THEN** the reviewer does not report that function as dead code.
 
+#### Scenario: The search contradicts an unused-code claim
+- **WHEN** a numbered finding calls a changed definition unused or dead while the plugin's reference search lists references for that definition
+- **THEN** the result appends those references, as `path:line`, against the claim and marks the claim as contradicted.
+
 ### Requirement: Do not report a documented limitation as a defect
 A comment counts as a documented limitation only when it names both a known limit of the code and the condition under which the code must be revisited. When a change contains such a comment, the reviewer SHALL NOT report the named limit as a defect. When the reviewer can show that the revisit condition is already met in this repository, it SHALL report that as a finding.
 

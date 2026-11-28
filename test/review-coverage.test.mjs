@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { coverageCounts, coverageLine, composeDiffResult } = await import("../dist/review-coverage.js");
+const { coverageCounts, coverageLine, composeDiffResult, unusedCodeClaims } = await import("../dist/review-coverage.js");
 
 function input(path, patch, extras = {}) {
   return { path, status: "unstaged", patch, content: null, excluded: null, ...extras };
@@ -296,4 +296,140 @@ test("documented limits cap at twenty entries", () => {
   const shown = limitList(composed).split("\n").filter((line) => /^- src\/limit\d+\.ts:5$/.test(line));
   assert.equal(shown.length, 20);
   assert.ok(limitList(composed).includes("- … and 4 more not shown."));
+});
+
+const CLAIM_DEFINITIONS = [
+  {
+    definition: { path: "src/jobs.ts", name: "runJob", line: 20 },
+    references: [
+      { path: "src/other.ts", line: 3 },
+      { path: "src/more.ts", line: 8 },
+      { path: "test/jobs.test.ts", line: 2 },
+      { path: "config/tools.yml", line: 5 },
+      { path: "src/string.ts", line: 11 },
+      { path: "src/sixth.ts", line: 14 },
+    ],
+  },
+  { definition: { path: "src/old.ts", name: "oldParser", line: 4 }, references: [] },
+];
+
+function findingReport(number, text) {
+  return [
+    "Review: claims checked.",
+    "",
+    `${number}. ${text}`,
+    "",
+    "## Not verified",
+    "",
+    "- Nothing else came up.",
+  ].join("\n");
+}
+
+function claimList(composed) {
+  const start = composed.indexOf("Unused-code claims checked against the whole-repository reference search:");
+  const end = composed.indexOf("Excluded inputs (not reviewed):");
+  return composed.slice(start, end === -1 ? undefined : end);
+}
+
+test("each word of the claim list is detected and near-miss words are not", () => {
+  for (const word of ["unused", "dead", "never called", "unreferenced", "not referenced", "no caller"]) {
+    const report = findingReport(1, `src/jobs.ts:20 runJob is ${word}.`);
+    assert.equal(unusedCodeClaims(report, CLAIM_DEFINITIONS).length, 1, word);
+  }
+  for (const word of ["deadline", "undecided", "used elsewhere"]) {
+    const report = findingReport(1, `src/jobs.ts:20 runJob is ${word}.`);
+    assert.equal(unusedCodeClaims(report, CLAIM_DEFINITIONS).length, 0, word);
+  }
+});
+
+test("a claim extracts the numbered finding and each definition it names", () => {
+  const report = findingReport(3, "src/jobs.ts:20 runJob and src/old.ts:4 oldParser are both unreferenced.");
+  const claims = unusedCodeClaims(report, CLAIM_DEFINITIONS);
+  assert.deepEqual(claims.map((claim) => claim.definition.name).sort(), ["oldParser", "runJob"]);
+  assert.deepEqual(claims.map((claim) => claim.finding), [3, 3]);
+});
+
+test("an unnumbered remark is not a claim", () => {
+  const report = [
+    "Review: noted.",
+    "",
+    "## Notes (not findings)",
+    "",
+    "- src/jobs.ts:20 runJob is unused.",
+    "",
+    "## Not verified",
+    "",
+    "- Nothing else came up.",
+  ].join("\n");
+  assert.equal(unusedCodeClaims(report, CLAIM_DEFINITIONS).length, 0);
+});
+
+test("a claim the search contradicts is appended with the references and marked", () => {
+  const composed = composeDiffResult(
+    findingReport(1, "src/jobs.ts:20 runJob is unused and should be removed."),
+    [],
+    CLAIM_DEFINITIONS,
+    [],
+    "Reviewed by p/m in a read-only session.",
+  );
+  assert.ok(claimList(composed).includes(
+    "- Finding 1 calls runJob at src/jobs.ts:20 unused or dead; the search lists 6 references: src/other.ts:3, src/more.ts:8, test/jobs.test.ts:2, config/tools.yml:5, src/string.ts:11; contradicted.",
+  ));
+});
+
+test("a claim the search cannot contradict states that the search found none", () => {
+  const composed = composeDiffResult(
+    findingReport(2, "src/old.ts:4 oldParser is dead code."),
+    [],
+    CLAIM_DEFINITIONS,
+    [],
+    "Reviewed by p/m in a read-only session.",
+  );
+  assert.ok(claimList(composed).includes(
+    "- Finding 2 calls oldParser at src/old.ts:4 unused or dead; the search lists no references.",
+  ));
+  assert.equal(composed.includes("contradicted"), false);
+});
+
+test("a claim naming no changed definition and a finding without a claim word append nothing", () => {
+  const other = composeDiffResult(
+    findingReport(1, "src/misc.ts:9 helperThing is unused."),
+    [],
+    CLAIM_DEFINITIONS,
+    [],
+    "Reviewed by p/m in a read-only session.",
+  );
+  assert.equal(other.includes("Unused-code claims"), false);
+  const plain = composeDiffResult(
+    findingReport(1, "src/jobs.ts:20 runJob drops the guard and the caller at src/other.ts:3 receives null."),
+    [],
+    CLAIM_DEFINITIONS,
+    [],
+    "Reviewed by p/m in a read-only session.",
+  );
+  assert.equal(plain.includes("Unused-code claims"), false);
+});
+
+test("the claim list follows the report and precedes the excluded list", () => {
+  const composed = composeDiffResult(
+    findingReport(1, "src/old.ts:4 oldParser is dead code."),
+    [],
+    CLAIM_DEFINITIONS,
+    [input("blob.bin", null, { status: "untracked", excluded: "binary" })],
+    "Reviewed by p/m in a read-only session.",
+  );
+  const reportAt = composed.indexOf("dead code");
+  const claimsAt = composed.indexOf("Unused-code claims");
+  const excludedAt = composed.indexOf("Excluded inputs (not reviewed):");
+  assert.ok(reportAt < claimsAt);
+  assert.ok(claimsAt < excludedAt);
+});
+
+test("claim lines cap at twenty entries", () => {
+  const findings = Array.from({ length: 22 }, (_, index) => `${index + 1}. src/old.ts:4 oldParser is dead code.`);
+  const report = ["Review: many claims.", "", ...findings, "", "## Not verified", "", "- Nothing else came up."].join("\n");
+  const composed = composeDiffResult(report, [], CLAIM_DEFINITIONS, [], "Reviewed by p/m in a read-only session.");
+  const list = claimList(composed);
+  assert.equal(list.split("\n").filter((line) => line.startsWith("- Finding ")).length, 20);
+  assert.ok(list.includes("- … and 2 more not shown."));
 });
