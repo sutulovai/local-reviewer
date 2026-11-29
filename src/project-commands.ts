@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { boundedCheckoutRead, MAX_CONTENT_BYTES } from "./review-selection.js";
 import type { ReviewInput } from "./review-selection.js";
 
 export interface ProjectCommandFact {
@@ -161,6 +162,21 @@ async function nearestDefinitionDirectory(
   const relative = path.relative(rootDirectory, absolute);
   if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) return null;
   if (relative.split(path.sep).includes("node_modules")) return null;
+  const realRoot = await fs.realpath(rootDirectory).catch(() => null);
+  if (realRoot === null) return null;
+  let anchor = path.dirname(absolute);
+  for (;;) {
+    const realAnchor = await fs.realpath(anchor).catch(() => null);
+    if (realAnchor !== null) {
+      const contained = path.relative(realRoot, realAnchor);
+      if (contained.startsWith("..") || path.isAbsolute(contained)) return null;
+      break;
+    }
+    if (anchor === rootDirectory) return null;
+    const parent = path.dirname(anchor);
+    if (parent === anchor) return null;
+    anchor = parent;
+  }
   let current = path.dirname(absolute);
   for (;;) {
     const names = await fs.readdir(current).catch(() => [] as string[]);
@@ -183,8 +199,9 @@ async function unchangedCommandsFromDirectory(
     if (name === undefined) continue;
     const file = toPosix(path.relative(rootDirectory, path.join(winner.directory, name)));
     if (changedPaths.has(file)) continue;
-    const content = await fs.readFile(path.join(winner.directory, name), "utf8").catch(() => null);
-    if (content === null) continue;
+    const result = await boundedCheckoutRead(rootDirectory, file, MAX_CONTENT_BYTES);
+    if (result.kind !== "content") continue;
+    const content = result.content;
     if (base === "package.json") {
       for (const script of checkCommands(npmScripts(file, content))) {
         facts.push({ command: script.command, where: `${file} (unchanged)` });
@@ -273,17 +290,30 @@ function mentions(text: string, name: string, afterSlash = false): boolean {
   return new RegExp(`(?<!${blockedBefore})${escaped}(?![\\w$-])`).test(text);
 }
 
+function definingFile(where: string): string {
+  const cut = where.search(/ \(| \[| scripts$/);
+  return cut === -1 ? where : where.slice(0, cut);
+}
+
 export function unmentionedCommands(
   report: string,
   facts: ProjectCommandFacts,
 ): readonly ProjectCommandFact[] {
+  const sharedNames = new Map<string, number>();
+  for (const fact of facts.commands) {
+    if (fact.command.includes("/")) continue;
+    const name = commandName(fact);
+    sharedNames.set(name, (sharedNames.get(name) ?? 0) + 1);
+  }
   return facts.commands.filter((fact) => {
     if (fact.command.includes("/")) {
       const script = fact.command.split("/").pop() ?? fact.command;
       return !mentions(report, fact.command) && !mentions(report, script, true);
     }
     const name = commandName(fact);
-    return !mentions(report, fact.command) && !mentions(report, name);
+    if (!mentions(report, fact.command) && !mentions(report, name)) return true;
+    if ((sharedNames.get(name) ?? 0) > 1 && !mentions(report, definingFile(fact.where))) return true;
+    return false;
   });
 }
 

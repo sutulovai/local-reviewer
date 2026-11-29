@@ -1,17 +1,6 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-import { isSkippedPath } from "./changed-definitions.js";
+import { isProsePath, isSkippedPath } from "./changed-definitions.js";
+import { runGit } from "./git-invocation.js";
 import { NOT_FINDINGS_HEADING_TEXT, NOT_VERIFIED_HEADING_TEXT } from "./report-shape.js";
-
-const run = promisify(execFile);
-
-const GIT_ENV = {
-  PATH: process.env.PATH,
-  HOME: process.env.HOME,
-  GIT_CONFIG_GLOBAL: "/dev/null",
-  GIT_CONFIG_NOSYSTEM: "1",
-  GIT_TERMINAL_PROMPT: "0",
-};
 
 export const MAX_FLOW_ENTRY_POINTS = 30;
 
@@ -36,7 +25,8 @@ export function flowWords(request: string): readonly string[] {
 
 export function flowEntryPoints(request: string, grepOutput: string): readonly string[] {
   if (flowWords(request).length === 0) return [];
-  const found: string[] = [];
+  const source: string[] = [];
+  const prose: string[] = [];
   const seen = new Set<string>();
   for (const raw of grepOutput.split("\n")) {
     if (raw === "") continue;
@@ -51,27 +41,39 @@ export function flowEntryPoints(request: string, grepOutput: string): readonly s
     const entry = `${path}:${line}`;
     if (seen.has(entry)) continue;
     seen.add(entry);
-    found.push(entry);
-    if (found.length === MAX_FLOW_ENTRY_POINTS) return found;
+    (isProsePath(path) ? prose : source).push(entry);
   }
-  return found;
+  return [...source, ...prose].slice(0, MAX_FLOW_ENTRY_POINTS);
 }
 
-export async function findFlowEntryPoints(directory: string, request: string): Promise<readonly string[]> {
+function gitNoMatches(error: unknown): boolean {
+  return (error as { code?: unknown }).code === 1;
+}
+
+export interface FlowEntrySearch {
+  readonly candidates: readonly string[];
+  readonly incomplete: boolean;
+}
+
+export async function findFlowEntryPoints(directory: string, request: string): Promise<FlowEntrySearch> {
   const words = flowWords(request);
-  if (words.length === 0) return [];
+  if (words.length === 0) return { candidates: [], incomplete: false };
   let stdout: string;
   try {
-    ({ stdout } = await run(
-      "git",
-      ["--no-optional-locks", "grep", "--untracked", "-I", "-n", "-i", "-F", ...words.flatMap((word) => ["-e", word])],
-      { cwd: directory, env: GIT_ENV, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
-    ));
+    stdout = await runGit(directory, [
+      "grep",
+      "--untracked",
+      "-I",
+      "-n",
+      "-i",
+      "-F",
+      ...words.flatMap((word) => ["-e", word]),
+    ]);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException & { stderr?: string }).stderr === "") return [];
-    throw error;
+    if (gitNoMatches(error)) return { candidates: [], incomplete: false };
+    return { candidates: [], incomplete: true };
   }
-  return flowEntryPoints(request, stdout);
+  return { candidates: flowEntryPoints(request, stdout), incomplete: false };
 }
 
 export function traceLine(verdict: FlowVerdict): string {
@@ -86,7 +88,7 @@ export const UNRESOLVED_HANDOFFS_HEADING = "Unresolved handoffs";
 
 const CITATION = /(?=[A-Za-z0-9_./-]*[A-Za-z_./-])[A-Za-z0-9_./-]+:\d+/g;
 
-export function flowPrompt(request: string, candidates: readonly string[]): string {
+export function flowPrompt(request: string, candidates: readonly string[], searchIncomplete = false): string {
   const lines = [
     "Trace one behavior in this repository and report whether its handoffs connect.",
     "Use only the read, glob, and grep tools. You have no write, edit, or shell access.",
@@ -98,6 +100,13 @@ export function flowPrompt(request: string, candidates: readonly string[]): stri
     lines.push("Candidate entry points supplied by the caller:");
     for (const candidate of candidates) lines.push(`- ${candidate}`);
     lines.push("Check each candidate yourself; a candidate that does not hold up is not evidence.");
+    if (searchIncomplete) {
+      lines.push(
+        "The entry-point search failed partway; the candidates may not cover the repository, so locate further triggers yourself.",
+      );
+    }
+  } else if (searchIncomplete) {
+    lines.push("The entry-point search failed; locate the trigger yourself with glob and grep before tracing.");
   } else {
     lines.push("No candidate entry points were found; locate the trigger yourself with glob and grep before tracing.");
   }
@@ -166,12 +175,32 @@ export function unresolvedHandoffs(report: string): readonly string[] | null {
 
 export type FlowVerdict = "traced" | "partial" | "undeclared";
 
+const EXPLICIT_EMPTY_LINE = /^(?:[-*]\s*)?(?:none|nothing|no unresolved handoffs(?:\s+remain)?)\.*!?$/i;
+
+function explicitEmptySection(body: string): boolean {
+  const lines = body.split("\n").map((line) => line.trim()).filter((line) => line !== "");
+  return lines.every((line) => EXPLICIT_EMPTY_LINE.test(line));
+}
+
 export function flowVerdict(report: string): FlowVerdict {
   const unresolved = sectionUnder(report, UNRESOLVED_HANDOFFS_HEADING);
-  if (unresolved !== null && citations(unresolved).length > 0) return "partial";
   const verified = sectionUnder(report, VERIFIED_HANDOFFS_HEADING);
-  if (verified !== null && citations(verified).length > 0) return "traced";
+  const sides = (verified ?? "")
+    .split("\n")
+    .map((line) => citations(line.trim()).length)
+    .filter((count) => count > 0);
+  const twoSided = sides.filter((count) => count >= 2).length;
+  const oneSided = sides.length - twoSided;
+  const unresolvedEmpty = unresolved !== null && explicitEmptySection(unresolved);
+  const unresolvedContent = unresolved !== null && !unresolvedEmpty;
+  if (twoSided > 0 && oneSided === 0 && unresolvedEmpty) return "traced";
+  if (twoSided > 0 && (oneSided > 0 || unresolvedContent)) return "partial";
+  if (unresolvedContent) return "partial";
   return "undeclared";
+}
+
+export function declaredCompleteNote(): string {
+  return "The reviewer declared this trace complete: every declared handoff cites evidence on both sides and the unresolved list is empty.";
 }
 
 export const MAX_FLOW_REPAIRS = 1;

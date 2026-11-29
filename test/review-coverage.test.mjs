@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { coverageCounts, coverageLine, composeDiffResult, unusedCodeClaims, limitsAgainstSpec } = await import("../dist/review-coverage.js");
+const { allExcludedResult, coverageCounts, coverageLine, composeDiffResult, unusedCodeClaims, limitsAgainstSpec } = await import("../dist/review-coverage.js");
 
 function input(path, patch, extras = {}) {
   return { path, status: "unstaged", patch, content: null, excluded: null, ...extras };
@@ -61,14 +61,39 @@ test("coverage passes an unrecognized exclusion reason through verbatim", () => 
   });
 });
 
-test("coverage counts an untracked input given in full as offered", () => {
+test("coverage passes a not-read budget reason through verbatim", () => {
+  const inputs = [input("late.ts", null, { excluded: "not read: preflight file budget reached" })];
+  assert.deepEqual(coverageCounts(inputs), {
+    total: 1,
+    offered: 0,
+    withoutPatch: 1,
+    reasons: { "not read: preflight file budget reached": 1 },
+  });
+});
+
+test("coverage counts an untracked input as listed by path only, not offered with a patch", () => {
   const inputs = [input("notes.md", null, { status: "untracked", content: "# Notes" })];
-  assert.deepEqual(coverageCounts(inputs), { total: 1, offered: 1, withoutPatch: 0, reasons: {} });
+  assert.deepEqual(coverageCounts(inputs), {
+    total: 1,
+    offered: 0,
+    withoutPatch: 1,
+    reasons: { "untracked, listed by path only": 1 },
+  });
 });
 
 test("coverage counts an untracked input with no content under no content", () => {
   const inputs = [input("notes.md", null, { status: "untracked" })];
   assert.deepEqual(coverageCounts(inputs), { total: 1, offered: 0, withoutPatch: 1, reasons: { "no content": 1 } });
+});
+
+test("coverage counts a read untracked input whose text was not retained as listed by path only", () => {
+  const inputs = [input("notes.md", null, { status: "untracked", content: null, contentRead: true })];
+  assert.deepEqual(coverageCounts(inputs), {
+    total: 1,
+    offered: 0,
+    withoutPatch: 1,
+    reasons: { "untracked, listed by path only": 1 },
+  });
 });
 
 test("the coverage line matches the stated format for the large-diff case", () => {
@@ -439,6 +464,44 @@ test("a limit reported against a spec through a range citation adds the one spec
   assert.equal(composed.split(LIMIT_VS_SPEC_LINE).length - 1, 1);
 });
 
+test("with no comment rule a caller beyond the limit stays a numbered finding and no limits list is appended", () => {
+  const composed = composeDiffResult(
+    CONDITION_MET_REPORT,
+    [LIMIT_COMMENT],
+    [],
+    [],
+    "Reviewed by p/m in a read-only session.",
+    1,
+    undefined,
+    undefined,
+    false,
+  );
+  assert.ok(
+    composed.includes(
+      "1. src/export.ts:7 states a limit of 100 entries, but the load script at src/load.ts:40 pushes 500 entries, so the revisit condition is met and exports silently truncate.",
+    ),
+  );
+  assert.equal(composed.includes("Documented limits not reported as defects"), false);
+  assert.ok(composed.includes("Comments were not judged: the repository sets no rule for comments."));
+});
+
+test("with no comment rule a limit contradicting a spec adds no limit-against-spec line", () => {
+  const composed = composeDiffResult(
+    SPEC_CONTRADICTION_REPORT,
+    [LIMIT_COMMENT],
+    [],
+    [],
+    "Reviewed by p/m in a read-only session.",
+    1,
+    undefined,
+    undefined,
+    false,
+  );
+  assert.equal(composed.includes(LIMIT_VS_SPEC_LINE), false);
+  assert.equal(composed.includes("Documented limits not reported as defects"), false);
+  assert.ok(composed.includes("Comments were not judged: the repository sets no rule for comments."));
+});
+
 const CLAIM_DEFINITIONS = [
   {
     definition: { path: "src/jobs.ts", name: "runJob", line: 20 },
@@ -662,4 +725,162 @@ test("no command heading appears when the facts list no command", () => {
     { commands: [], configFiles: ["eslint.config.mjs"] },
   );
   assert.equal(composed.includes("Project commands the report did not mention"), false);
+});
+
+test("one tracked patch plus two untracked path-only listings count as one patch, not three", () => {
+  const inputs = [
+    input("src/tracked.ts", "x".repeat(50)),
+    input("notes.md", null, { status: "untracked", content: "# Notes" }),
+    input("todo.md", null, { status: "untracked", content: "- todo" }),
+  ];
+  assert.deepEqual(coverageCounts(inputs), {
+    total: 3,
+    offered: 1,
+    withoutPatch: 2,
+    reasons: { "untracked, listed by path only": 2 },
+  });
+  assert.equal(
+    coverageLine(coverageCounts(inputs), 1),
+    "Coverage: 3 changed paths, 1 offered with its patch, 2 listed without one (2 untracked, listed by path only). 1 batch.",
+  );
+});
+
+test("the coverage line states no patches sent when nothing was attempted", () => {
+  const line = coverageLine(
+    { total: 438, offered: 6, withoutPatch: 432, reasons: { "by the size limit": 432 } },
+    28,
+    { planned: 28, attempted: 0, completed: 0, failed: 0, deferred: 28, patchesSent: 0 },
+  );
+  assert.equal(
+    line,
+    "Coverage: 438 changed paths, 6 offered with their patch, 432 listed without one (432 by the size limit). 28 batches planned, none attempted. No patches sent.",
+  );
+});
+
+test("the coverage line distinguishes planned, attempted, completed, failed, and deferred batches", () => {
+  const line = coverageLine(
+    { total: 12, offered: 3, withoutPatch: 9, reasons: {} },
+    6,
+    { planned: 6, attempted: 1, completed: 0, failed: 1, deferred: 5, patchesSent: 3 },
+  );
+  assert.equal(
+    line,
+    "Coverage: 12 changed paths, 3 offered with their patch, 9 listed without one. 6 batches planned, 1 attempted, 0 completed, 1 failed, 5 deferred.",
+  );
+});
+
+test("the coverage line keeps its format when every planned batch was attempted and completed", () => {
+  const line = coverageLine(
+    { total: 2, offered: 2, withoutPatch: 0, reasons: {} },
+    3,
+    { planned: 3, attempted: 3, completed: 3, failed: 0, deferred: 0, patchesSent: 2 },
+  );
+  assert.equal(line, "Coverage: 2 changed paths, 2 offered with their patch, 0 listed without one. 3 batches.");
+});
+
+test("inputs listed by path only are named with their reason under their own list", () => {
+  const inputs = [
+    input("src/tracked.ts", "x".repeat(50)),
+    input("notes.md", null, { status: "untracked", content: "# Notes" }),
+  ];
+  const composed = composeDiffResult(ONE_FINDING_REPORT, [], [], inputs, "Reviewed by p/m in a read-only session.");
+  const listAt = composed.indexOf("Listed by path only (no patch offered):");
+  const excludedAt = composed.indexOf("Excluded inputs (not reviewed):");
+  assert.ok(listAt > 0);
+  assert.ok(excludedAt === -1 || excludedAt < listAt);
+  assert.ok(composed.includes("- notes.md (untracked): untracked, listed by path only"));
+});
+
+test("a patch omitted by the size limit is named in the path-only list", () => {
+  const composed = composeDiffResult(
+    ONE_FINDING_REPORT,
+    [],
+    [],
+    [input("small.ts", "x".repeat(90)), input("big.ts", "y".repeat(199900))],
+    "Reviewed by p/m in a read-only session.",
+    1,
+    new Set(["big.ts"]),
+  );
+  assert.ok(composed.includes("- big.ts (unstaged): by the size limit"));
+});
+
+const NO_FINDINGS_REPORT = [
+  "Review: no defects found in the request path.",
+].join("\n");
+
+const UNNUMBERED_FINDING_REPORT = [
+  "Review: one defect found in the request path.",
+  "",
+  "- src/timeout.ts:12 removes the deadline guard, so a stalled request never rejects and no error reaches the caller.",
+].join("\n");
+
+test("a clean zero-finding report with appended lists reports no shape issue", () => {
+  const inputs = [
+    input("blob.bin", null, { status: "untracked", excluded: "binary" }),
+    input("notes.md", null, { status: "untracked", content: "# Notes" }),
+  ];
+  const composed = composeDiffResult(
+    NO_FINDINGS_REPORT,
+    [
+      { path: "src/offered.ts", line: 5, text: "validate the input first" },
+      LIMIT_COMMENT,
+    ],
+    [{ definition: { path: "src/offered.ts", name: "runJob", line: 20 }, references: [{ path: "src/other.ts", line: 3 }] }],
+    inputs,
+    "Reviewed by p/m in a read-only session.",
+  );
+  assert.equal(composed.includes("no_numbered_findings"), false);
+  assert.equal(composed.includes("Shape issues the reviewer did not fix:"), false);
+  assert.match(composed, /\nReview: 0 findings, no shape issues, see "Not verified" at the end\n/);
+  assert.ok(composed.includes("Added comments the reviewer did not address:"));
+  assert.ok(composed.includes("Changed definitions the reviewer did not trace:"));
+  assert.ok(composed.includes("Documented limits not reported as defects:"));
+  assert.ok(composed.includes("Listed by path only (no patch offered):"));
+  assert.ok(composed.includes("## Not verified"));
+});
+
+test("a genuine unnumbered finding in the reviewer's report still reports no_numbered_findings", () => {
+  const composed = composeDiffResult(
+    UNNUMBERED_FINDING_REPORT,
+    [{ path: "src/offered.ts", line: 5, text: "validate the input first" }],
+    [],
+    [],
+    "Reviewed by p/m in a read-only session.",
+  );
+  assert.equal(composed.includes("no_numbered_findings"), true);
+  assert.ok(composed.includes("Shape issues the reviewer did not fix:"));
+});
+
+test("the shape-issues block sits between the summary and the reviewer's report, with appended lists last", () => {
+  const composed = composeDiffResult(
+    UNNUMBERED_FINDING_REPORT,
+    [{ path: "src/offered.ts", line: 5, text: "validate the input first" }],
+    [],
+    [],
+    "Reviewed by p/m in a read-only session.",
+  );
+  const coverageAt = composed.indexOf("Coverage:");
+  const reviewAt = composed.indexOf("Review:");
+  const blockAt = composed.indexOf("Shape issues the reviewer did not fix:");
+  const reportAt = composed.indexOf("removes the deadline guard");
+  const commentsAt = composed.indexOf("Added comments the reviewer did not address:");
+  assert.ok(coverageAt !== -1 && coverageAt < reviewAt);
+  assert.ok(reviewAt < blockAt && blockAt < reportAt && reportAt < commentsAt);
+});
+
+test("an all-excluded diff states why nothing was reviewed without a batch or a child", () => {
+  const inputs = [
+    input("a.bin", null, { excluded: "binary" }),
+    input("b.log", null, { status: "untracked", excluded: "too large" }),
+    input("gone.ts", null, { excluded: "unreadable: EACCES" }),
+  ];
+  const result = allExcludedResult(inputs);
+  assert.match(
+    result,
+    /^Coverage: 3 changed paths, 0 offered with their patch, 3 listed without one \(1 binary, 1 too large, 1 unreadable\)\. 0 batches planned, none attempted\. No patches sent\./,
+  );
+  assert.ok(result.includes("Nothing was reviewed: every changed input was excluded."));
+  assert.ok(result.includes("- a.bin (unstaged): binary"));
+  assert.ok(result.includes("- b.log (untracked): too large"));
+  assert.ok(result.includes("- gone.ts (unstaged): unreadable: EACCES"));
 });

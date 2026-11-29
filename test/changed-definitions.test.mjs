@@ -5,8 +5,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-const { changedDefinitionLocations, definitionReferences, untracedDefinitions, MAX_REFERENCES_PER_DEFINITION } =
+const { changedDefinitionLocations, definitionReferences, untracedDefinitions, MAX_REFERENCES_PER_DEFINITION, MAX_REFERENCE_QUERIES } =
   await import("../dist/changed-definitions.js");
+const { preflightBudget } = await import("../dist/review-selection.js");
 
 const GIT_ENV = {
   PATH: process.env.PATH,
@@ -152,6 +153,40 @@ test("the same definition line seen in two hunks is listed once", () => {
   ]);
 });
 
+test("a combined hunk after a normal hunk is excluded and the normal hunk keeps its definition", () => {
+  const patch = [
+    "@@ -1,3 +1,4 @@",
+    " base",
+    "+def added():",
+    "+    return 0",
+    "@@@ -1,3 -1,3 +1,9 @@@",
+    "++<<<<<<< HEAD",
+    "+ def side_helper():",
+    "+     return 1",
+    "++=======",
+    "++>>>>>>> side",
+  ].join("\n");
+  assert.deepEqual(changedDefinitionLocations("conf.py", patch), [
+    { path: "conf.py", name: "added", line: 2 },
+  ]);
+});
+
+test("a combined-only unmerged patch yields no definitions", () => {
+  const patch = [
+    "diff --cc conf.py",
+    "index 86c604a,00ec04b..0000000",
+    "--- a/conf.py",
+    "+++ b/conf.py",
+    "@@@ -1,3 -1,3 +1,9 @@@",
+    "++<<<<<<< HEAD",
+    " +left",
+    "+ def side_helper():",
+    " +    return 1",
+    "++>>>>>>> side",
+  ].join("\n");
+  assert.deepEqual(changedDefinitionLocations("conf.py", patch), []);
+});
+
 test("untracedDefinitions returns references the report does not cite", () => {
   const traced = [
     {
@@ -252,6 +287,130 @@ test("a name with no matches yields no references", async () => {
     assert.deepEqual(traced, [
       { definition: { path: "calc.py", name: "never_named", line: 1 }, references: [] },
     ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("reference search stops at the query budget and names the omission", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "local-reviewer-defs-budget-"));
+  try {
+    const git = (...args) => execFileSync("git", args, { cwd: root, env: GIT_ENV, encoding: "utf8" });
+    git("init", "--template=", "-q", "-b", "main");
+    await writeFile(path.join(root, "calc.py"), "def keep():\n    return 1\n");
+    git("add", "--", "calc.py");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "-m", "Base");
+    await writeFile(path.join(root, "caller.py"), "symbol_0()\n");
+    const total = MAX_REFERENCE_QUERIES + 112;
+    const definitions = Array.from({ length: total }, (_, index) => ({
+      path: "calc.py",
+      name: `symbol_${index}`,
+      line: index + 1,
+    }));
+    const budget = preflightBudget();
+    const traced = await definitionReferences(root, definitions, budget);
+
+    assert.equal(budget.referenceQueries, MAX_REFERENCE_QUERIES, String(budget.referenceQueries));
+    assert.equal(budget.gitInvocations, MAX_REFERENCE_QUERIES, String(budget.gitInvocations));
+    assert.deepEqual(budget.omissions, [
+      `Preflight budget reached: reference search covered ${MAX_REFERENCE_QUERIES} of ${total} changed definitions.`,
+    ]);
+    assert.equal(traced.length, total);
+    assert.deepEqual(traced[0].references, [{ path: "caller.py", line: 1 }]);
+    assert.ok(traced.slice(1).every((entry) => entry.references.length === 0));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("reference queries count distinct names once and the aggregate trip names the omission", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "local-reviewer-defs-names-"));
+  try {
+    const git = (...args) => execFileSync("git", args, { cwd: root, env: GIT_ENV, encoding: "utf8" });
+    git("init", "--template=", "-q", "-b", "main");
+    await writeFile(path.join(root, "calc.py"), "def add(a, b):\n    return a + b\n");
+    git("add", "--", "calc.py");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "-m", "Base");
+    await writeFile(path.join(root, "use.py"), "value = add(1, 2)\n");
+    const definitions = [
+      { path: "calc.py", name: "add", line: 1 },
+      { path: "calc.py", name: "add", line: 4 },
+      { path: "calc.py", name: "unused_name", line: 7 },
+    ];
+    const budget = preflightBudget(1);
+    const traced = await definitionReferences(root, definitions, budget);
+
+    assert.equal(budget.referenceQueries, 1, String(budget.referenceQueries));
+    assert.equal(budget.gitInvocations, 1, String(budget.gitInvocations));
+    assert.deepEqual(budget.omissions, [
+      "Preflight budget reached: reference search covered 1 of 2 changed definitions.",
+    ]);
+    assert.equal(traced.length, 3);
+    assert.ok(traced[0].references.length > 0);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a buffer-limit failure marks the search incomplete instead of reporting no references", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "local-reviewer-defs-fail-"));
+  try {
+    const git = (...args) => execFileSync("git", args, { cwd: root, env: GIT_ENV, encoding: "utf8" });
+    git("init", "--template=", "-q", "-b", "main");
+    const filler = "x".repeat(70 * 1024 * 1024);
+    await writeFile(path.join(root, "big.dat"), `${filler} add_marker end\n`);
+    await writeFile(path.join(root, "calc.py"), "def add(a, b):\n    return a + b\n");
+    git("add", "--", ".");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "-m", "Base");
+    const budget = preflightBudget();
+    const traced = await definitionReferences(root, [{ path: "calc.py", name: "add_marker", line: 1 }], budget);
+    assert.equal(traced[0].searchIncomplete, true);
+    assert.deepEqual(traced[0].references, []);
+    assert.equal(budget.referenceQueries, 1, String(budget.referenceQueries));
+    assert.ok(
+      budget.omissions.some((line) => line.startsWith("Reference search incomplete:")),
+      JSON.stringify(budget.omissions),
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a failed git process marks the search incomplete instead of throwing", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "local-reviewer-defs-norepo-"));
+  try {
+    await writeFile(path.join(root, "calc.py"), "def add(a, b):\n    return a + b\n");
+    const traced = await definitionReferences(root, [{ path: "calc.py", name: "add", line: 1 }]);
+    assert.equal(traced[0].searchIncomplete, true);
+    assert.deepEqual(traced[0].references, []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("display keeps changed-path references and the full set stays available beyond the cap", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "local-reviewer-defs-cap-"));
+  try {
+    const git = (...args) => execFileSync("git", args, { cwd: root, env: GIT_ENV, encoding: "utf8" });
+    git("init", "--template=", "-q", "-b", "main");
+    await writeFile(path.join(root, "calc.py"), "def add(a, b):\n    return a + b\n");
+    for (let index = 1; index <= 20; index += 1) {
+      await writeFile(path.join(root, `caller-${String(index).padStart(2, "0")}.py`), `add(${index}, 0)\n`);
+    }
+    await writeFile(path.join(root, "helper.py"), "def assist():\n    return add(9)\n");
+    git("add", "--", ".");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "-m", "Base");
+    const traced = await definitionReferences(root, [
+      { path: "calc.py", name: "add", line: 1 },
+      { path: "helper.py", name: "assist", line: 1 },
+    ]);
+    const addEntry = traced.find((entry) => entry.definition.name === "add");
+    assert.deepEqual(addEntry.allReferences[20], { path: "helper.py", line: 2 });
+    assert.equal(addEntry.allReferences.length, 21);
+    assert.equal(addEntry.references.length, MAX_REFERENCES_PER_DEFINITION);
+    assert.deepEqual(addEntry.references[0], { path: "helper.py", line: 2 });
+    assert.ok(!addEntry.references.some((reference) => reference.path === "caller-20.py"));
+    assert.ok(addEntry.references.some((reference) => reference.path === "caller-01.py"));
   } finally {
     await rm(root, { recursive: true, force: true });
   }

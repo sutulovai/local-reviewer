@@ -26,8 +26,14 @@ export function patchesOverBudget(inputs: readonly ReviewInput[], limit: number)
 export function batchCharLimit(env: Partial<Record<string, string>> = process.env): number {
   const raw = env.LOCAL_REVIEWER_BATCH_LIMIT;
   if (raw === undefined) return MAX_TOTAL_PATCH_CHARS;
-  const parsed = Number.parseInt(raw, 10);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : MAX_TOTAL_PATCH_CHARS;
+  const trimmed = raw.trim();
+  if (/^[0-9]+$/.test(trimmed)) {
+    const parsed = Number(trimmed);
+    if (parsed >= 1) return parsed;
+  }
+  throw new Error(
+    `Invalid LOCAL_REVIEWER_BATCH_LIMIT "${raw}": not a positive integer; refused instead of silently substituting the default ${MAX_TOTAL_PATCH_CHARS}.`,
+  );
 }
 
 const REPORT_RULES = [
@@ -70,18 +76,29 @@ function limitCandidatesBlock(limits: readonly AddedComment[]): string[] {
   ];
 }
 
+const INCOMPLETE_SEARCH_NOTE =
+  "reference search incomplete: the search failed partway, listed references may not be the whole tree";
+
 function definitionsBlock(definitions: readonly TracedDefinition[]): string[] {
   if (definitions.length === 0) return [];
   const lines = ["", "Changed definitions and their references (facts from the diffs and git grep):"];
   for (const entry of definitions) {
-    if (entry.references.length === 0) {
-      lines.push(`- ${entry.definition.name} at ${entry.definition.path}:${entry.definition.line} (no references found elsewhere)`);
+    const shown = entry.references.length;
+    const hidden = (entry.allReferences?.length ?? shown) - shown;
+    if (shown === 0) {
+      lines.push(
+        `- ${entry.definition.name} at ${entry.definition.path}:${entry.definition.line} ${
+          entry.searchIncomplete ? `(${INCOMPLETE_SEARCH_NOTE})` : "(no references found elsewhere)"
+        }`,
+      );
       continue;
     }
     lines.push(`- ${entry.definition.name} at ${entry.definition.path}:${entry.definition.line}, referenced at:`);
     for (const reference of entry.references) {
       lines.push(`  - ${reference.path}:${reference.line}`);
     }
+    if (hidden > 0) lines.push(`  … and ${hidden} more references not shown.`);
+    if (entry.searchIncomplete) lines.push(`  ${INCOMPLETE_SEARCH_NOTE}`);
   }
   lines.push(
     "For each listed reference, state in the report whether this change alters what that caller receives; when it does not, name the guard or check that prevents the effect.",
@@ -129,6 +146,9 @@ function excludedBlock(excluded: readonly ReviewInput[]): string[] {
   ];
 }
 
+const SIDE_LABEL_RULE =
+  "Patch sections are labeled by side: a staged section holds index positions (the state as staged), not current worktree lines, and its lines must not be presented as current worktree evidence; an unstaged section holds current worktree positions.";
+
 function inputBlock(input: ReviewInput, omitted: boolean): string[] {
   if (omitted) {
     return [`- ${input.path}: patch omitted (total diff size limit); read the file with the read tool`, ""];
@@ -153,12 +173,13 @@ export function reviewPrompt(
     "Use only the read, glob, and grep tools. You have no write, edit, or shell access.",
     "",
     "Changed inputs:",
+    SIDE_LABEL_RULE,
   ];
   for (const input of reviewed) {
     lines.push(...inputBlock(input, omitted.has(input.path)));
   }
   lines.push(...commentLinesBlock(commentRule ? commentLines : []));
-  lines.push(...limitCandidatesBlock(candidateLimitComments(commentLines)));
+  lines.push(...limitCandidatesBlock(commentRule ? candidateLimitComments(commentLines) : []));
   lines.push(...definitionsBlock(definitions));
   lines.push(...commandsBlock(commands));
   lines.push(...excludedBlock(excluded));
@@ -184,6 +205,7 @@ export function batchReviewPrompt(
     `The diff is split into ${totalBatches} batches; this is batch ${batchIndex} of ${totalBatches}. Review only the paths in this batch; other batches review the rest of the diff.`,
     "",
     "Changed inputs in this batch:",
+    SIDE_LABEL_RULE,
   ];
   for (const input of batch.inputs) {
     lines.push(...inputBlock(input, batch.omitted.has(input.path)));
@@ -201,7 +223,7 @@ export function batchReviewPrompt(
   }
   const batchComments = commentLines.filter((comment) => paths.has(comment.path));
   lines.push(...commentLinesBlock(commentRule ? batchComments : []));
-  lines.push(...limitCandidatesBlock(candidateLimitComments(batchComments)));
+  lines.push(...limitCandidatesBlock(commentRule ? candidateLimitComments(batchComments) : []));
   lines.push(...definitionsBlock(definitions.filter((entry) => paths.has(entry.definition.path))));
   lines.push(...commandsBlock(commands));
   lines.push(...excludedBlock(excluded));

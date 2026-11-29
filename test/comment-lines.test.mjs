@@ -159,3 +159,37 @@ test("a comment cited inside a range is addressed and an uncited one is still li
     { path: "src/a.ts", line: 30, text: "// other" },
   ]);
 });
+
+test("a combined hunk after a normal hunk is excluded and the normal hunk keeps its lines", () => {
+  const patch = [
+    "@@ -1,3 +1,4 @@",
+    " base",
+    "+# real note",
+    " tail",
+    "@@@ -1,3 -1,3 +1,9 @@@",
+    "++<<<<<<< HEAD",
+    "+ # right note",
+    "+ right",
+    "++=======",
+    "++>>>>>>> side",
+  ].join("\n");
+  assert.deepEqual(addedCommentLocations("conf.py", patch), [
+    { path: "conf.py", line: 2, text: "# real note" },
+  ]);
+});
+
+test("a combined-only unmerged patch reports no comment lines", () => {
+  const patch = [
+    "diff --cc conf.py",
+    "index 86c604a,00ec04b..0000000",
+    "--- a/conf.py",
+    "+++ b/conf.py",
+    "@@@ -1,3 -1,3 +1,9 @@@",
+    "++<<<<<<< HEAD",
+    " +left",
+    "+ # right note",
+    " +def helper():",
+    "++>>>>>>> side",
+  ].join("\n");
+  assert.deepEqual(addedCommentLocations("conf.py", patch), []);
+});

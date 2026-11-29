@@ -16,6 +16,15 @@ export interface CoverageCounts {
   readonly reasons: Readonly<Record<string, number>>;
 }
 
+export interface DispatchCounts {
+  readonly planned: number;
+  readonly attempted: number;
+  readonly completed: number;
+  readonly failed: number;
+  readonly deferred: number;
+  readonly patchesSent: number;
+}
+
 export function coverageCounts(
   inputs: readonly ReviewInput[],
   limit = MAX_TOTAL_PATCH_CHARS,
@@ -26,11 +35,7 @@ export function coverageCounts(
   let offered = 0;
   let withoutPatch = 0;
   for (const input of inputs) {
-    if (
-      input.excluded === null &&
-      !omitted.has(input.path) &&
-      (input.patch !== null || input.content !== null)
-    ) {
+    if (input.excluded === null && !omitted.has(input.path) && input.patch !== null) {
       offered += 1;
       continue;
     }
@@ -48,17 +53,31 @@ function coverageReason(input: ReviewInput, omitted: boolean): string {
     if (input.excluded.startsWith("unreadable")) return "unreadable";
     return input.excluded;
   }
-  return input.status === "untracked" ? "no content" : "no patch";
+  if (input.status === "untracked") {
+    return input.content !== null || input.contentRead === true
+      ? "untracked, listed by path only"
+      : "no content";
+  }
+  return "no patch";
 }
 
-export function coverageLine(counts: CoverageCounts, batches = 1): string {
+export function coverageLine(counts: CoverageCounts, batches = 1, dispatch?: DispatchCounts): string {
   const breakdown = Object.entries(counts.reasons)
     .filter(([, count]) => count > 0)
     .map(([reason, count]) => `${count} ${reason}`)
     .join(", ");
   const reasons = breakdown === "" ? "" : ` (${breakdown})`;
   const plural = (count: number) => (count === 1 ? "" : "s");
-  return `Coverage: ${counts.total} changed path${plural(counts.total)}, ${counts.offered} offered with ${counts.offered === 1 ? "its" : "their"} patch, ${counts.withoutPatch} listed without one${reasons}. ${batches} ${batches === 1 ? "batch" : "batches"}.`;
+  const base = `Coverage: ${counts.total} changed path${plural(counts.total)}, ${counts.offered} offered with ${counts.offered === 1 ? "its" : "their"} patch, ${counts.withoutPatch} listed without one${reasons}.`;
+  const batchNoun = (count: number) => (count === 1 ? "batch" : "batches");
+  if (dispatch === undefined) return `${base} ${batches} ${batchNoun(batches)}.`;
+  if (dispatch.attempted === 0) {
+    return `${base} ${batches} ${batchNoun(batches)} planned, none attempted. No patches sent.`;
+  }
+  if (dispatch.attempted === batches && dispatch.completed === dispatch.attempted) {
+    return `${base} ${batches} ${batchNoun(batches)}.`;
+  }
+  return `${base} ${dispatch.planned} ${batchNoun(dispatch.planned)} planned, ${dispatch.attempted} attempted, ${dispatch.completed} completed, ${dispatch.failed} failed, ${dispatch.deferred} deferred.`;
 }
 
 export const MAX_APPENDED_ENTRIES = 20;
@@ -173,11 +192,13 @@ export function composeDiffResult(
   sizeLimited?: ReadonlySet<string>,
   commands?: ProjectCommandFacts,
   commentRule = true,
+  dispatch?: DispatchCounts,
 ): string {
+  const omitted = sizeLimited ?? patchesOverBudget(inputs, MAX_TOTAL_PATCH_CHARS);
   const unaddressed = commentRule ? unaddressedComments(report, commentLines) : [];
   const untraced = untracedDefinitions(report, tracedDefinitions);
-  const limits = acceptedLimits(report, commentLines);
-  const againstSpec = limitsAgainstSpec(report, commentLines);
+  const limits = commentRule ? acceptedLimits(report, commentLines) : [];
+  const againstSpec = commentRule ? limitsAgainstSpec(report, commentLines) : [];
   const excluded = inputs.filter((input) => input.excluded !== null);
   let content = report;
   if (!commentRule) {
@@ -213,5 +234,32 @@ export function composeDiffResult(
       excluded.map((input) => `- ${input.path} (${input.status}): ${input.excluded}`),
     ).join("\n")}`;
   }
-  return `${coverageLine(coverageCounts(inputs, MAX_TOTAL_PATCH_CHARS, sizeLimited), batches)}\n${composeShapedReport(content)}\n\n${reviewedBy}`;
+  const pathOnly = inputs.filter(
+    (input) => input.excluded === null && (input.patch === null || omitted.has(input.path)),
+  );
+  if (pathOnly.length > 0) {
+    content += `\n\nListed by path only (no patch offered):\n${cappedEntries(
+      pathOnly.map((input) => `- ${input.path} (${input.status}): ${coverageReason(input, omitted.has(input.path))}`),
+    ).join("\n")}`;
+  }
+  return `${coverageLine(coverageCounts(inputs, MAX_TOTAL_PATCH_CHARS, omitted), batches, dispatch)}\n${composeShapedReport(content, report)}\n\n${reviewedBy}`;
+}
+
+export function allExcludedResult(inputs: readonly ReviewInput[]): string {
+  const excluded = inputs.filter((input) => input.excluded !== null);
+  return [
+    coverageLine(coverageCounts(inputs), 0, {
+      planned: 0,
+      attempted: 0,
+      completed: 0,
+      failed: 0,
+      deferred: 0,
+      patchesSent: 0,
+    }),
+    "",
+    "Nothing was reviewed: every changed input was excluded.",
+    "",
+    "Excluded inputs (not reviewed):",
+    ...excluded.map((input) => `- ${input.path} (${input.status}): ${input.excluded}`),
+  ].join("\n");
 }

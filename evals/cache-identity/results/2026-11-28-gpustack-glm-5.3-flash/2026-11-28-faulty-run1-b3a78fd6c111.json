@@ -1,0 +1,32 @@
+{
+  "runId": "2026-11-28-faulty-run1-b3a78fd6c111",
+  "date": "2026-11-28",
+  "revision": "faulty",
+  "run": 1,
+  "model": "gpustack/glm-5.3-flash",
+  "request": "Use the review_changes tool with its flow input set to 'how a localized document is downloaded, from the request to the returned content' to trace that behavior end to end, then restate the tool's result.",
+  "sourceRevision": "b3a78fd6c111d8cba52365516caf48cd118ee9a2",
+  "sourceDirtyFiles": 44,
+  "distSha256": "e4710c44d76ecd3ead7b8a30f76dd71042422037aaf2d604ea020807fd6ed5d8",
+  "distFileCount": 15,
+  "durationMs": 25403,
+  "timeoutMs": 480000,
+  "exitCode": 0,
+  "timedOut": false,
+  "completed": true,
+  "loaded": {
+    "instructionFiles": [],
+    "plugins": [
+      {
+        "name": "local-reviewer",
+        "source": "<local path>",
+        "revision": "b3a78fd6c111d8cba52365516caf48cd118ee9a2",
+        "dirtyFiles": 44,
+        "distSha256": "e4710c44d76ecd3ead7b8a30f76dd71042422037aaf2d604ea020807fd6ed5d8",
+        "distFileCount": 15
+      }
+    ],
+    "hostConfig": "{\"plugins\":[\"<local path>\"]}"
+  },
+  "rawReport": "2026-11-28-gpustack-glm-5.3-flash/run-1-faulty.md"
+}

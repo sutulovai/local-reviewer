@@ -1,19 +1,11 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { HASH_COMMENT_EXTENSIONS, SLASH_COMMENT_EXTENSIONS } from "./comment-lines.js";
+import { runGit } from "./git-invocation.js";
+import type { PreflightBudget } from "./review-selection.js";
 import { cites } from "./report-shape.js";
 
-const run = promisify(execFile);
-
-const GIT_ENV = {
-  PATH: process.env.PATH,
-  HOME: process.env.HOME,
-  GIT_CONFIG_GLOBAL: "/dev/null",
-  GIT_CONFIG_NOSYSTEM: "1",
-  GIT_TERMINAL_PROMPT: "0",
-};
-
 export const MAX_REFERENCES_PER_DEFINITION = 20;
+
+export const MAX_REFERENCE_QUERIES = 300;
 
 const PROSE_EXTENSIONS = [".md", ".mdx", ".txt", ".rst"];
 
@@ -33,6 +25,8 @@ export interface DefinitionReference {
 export interface TracedDefinition {
   readonly definition: ChangedDefinition;
   readonly references: readonly DefinitionReference[];
+  readonly allReferences?: readonly DefinitionReference[];
+  readonly searchIncomplete?: boolean;
 }
 
 const IDENTIFIER = "[A-Za-z_$][\\w$]*";
@@ -81,21 +75,29 @@ export function changedDefinitionLocations(path: string, patch: string): readonl
   const recorded = new Map<string, ChangedDefinition>();
   let current: ChangedDefinition | null = null;
   let line = 0;
+  let inUnsupportedHunk = false;
   const record = (definition: ChangedDefinition): void => {
     if (definition.line <= 0) return;
     const key = `${definition.name}:${definition.line}`;
     if (!recorded.has(key)) recorded.set(key, definition);
   };
   for (const raw of patch.split("\n")) {
-    if (raw.startsWith("+++") || raw.startsWith("@@") || raw.startsWith("\\")) {
+    if (raw.startsWith("@@@")) {
+      inUnsupportedHunk = true;
+      continue;
+    }
+    if (raw.startsWith("@@")) {
       const header = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(raw);
       const start = header?.[1];
       if (start !== undefined) {
         line = Number.parseInt(start, 10);
         current = null;
       }
+      inUnsupportedHunk = false;
       continue;
     }
+    if (inUnsupportedHunk) continue;
+    if (raw.startsWith("+++") || raw.startsWith("\\")) continue;
     if (raw.startsWith("+")) {
       const name = definitionName(raw.slice(1).trim());
       if (name !== null) {
@@ -129,17 +131,32 @@ export function isSkippedPath(path: string): boolean {
   return segments.includes("node_modules") || segments.includes("dist");
 }
 
-async function grepReferences(directory: string, name: string): Promise<readonly DefinitionReference[]> {
+export function isProsePath(path: string): boolean {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const dot = name.lastIndexOf(".");
+  if (dot < 0) return false;
+  return PROSE_EXTENSIONS.includes(name.slice(dot).toLowerCase());
+}
+
+interface ReferenceSearch {
+  readonly references: readonly DefinitionReference[];
+  readonly incomplete: boolean;
+}
+
+function gitNoMatches(error: unknown): boolean {
+  return (error as { code?: unknown }).code === 1;
+}
+
+async function grepReferences(directory: string, name: string): Promise<ReferenceSearch> {
   let stdout: string;
   try {
-    ({ stdout } = await run(
-      "git",
-      ["--no-optional-locks", "grep", "--untracked", "-I", "-n", "-w", "-F", "-e", name, "--", ".", ...PROSE_PATHSPECS],
-      { cwd: directory, env: GIT_ENV, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
-    ));
+    stdout = await runGit(
+      directory,
+      ["grep", "--untracked", "-I", "-n", "-w", "-F", "-e", name, "--", ".", ...PROSE_PATHSPECS],
+    );
   } catch (error) {
-    if ((error as NodeJS.ErrnoException & { stderr?: string }).stderr === "") return [];
-    throw error;
+    if (gitNoMatches(error)) return { references: [], incomplete: false };
+    return { references: [], incomplete: true };
   }
   const references: DefinitionReference[] = [];
   for (const raw of stdout.split("\n")) {
@@ -154,25 +171,79 @@ async function grepReferences(directory: string, name: string): Promise<readonly
     if (!Number.isInteger(line) || isSkippedPath(path)) continue;
     references.push({ path, line });
   }
-  return references;
+  return { references, incomplete: false };
 }
 
 export async function definitionReferences(
   directory: string,
   definitions: readonly ChangedDefinition[],
+  budget?: PreflightBudget,
+  signal?: AbortSignal,
 ): Promise<readonly TracedDefinition[]> {
-  const byName = new Map<string, readonly DefinitionReference[]>();
+  const totalDistinctNames = new Set(definitions.map((definition) => definition.name)).size;
+  const changedPaths = new Set(definitions.map((definition) => definition.path));
+  const byName = new Map<string, ReferenceSearch>();
   const traced: TracedDefinition[] = [];
+  const failedNames: string[] = [];
+  let searchedCount = 0;
+  let tripped = false;
+  let abortTripped = false;
   for (const definition of definitions) {
     let found = byName.get(definition.name);
     if (found === undefined) {
-      found = await grepReferences(directory, definition.name);
+      if (signal?.aborted) {
+        abortTripped = true;
+        found = { references: [], incomplete: false };
+      } else if (budget === undefined) {
+        found = await grepReferences(directory, definition.name);
+      } else if (searchedCount < MAX_REFERENCE_QUERIES && budget.gitInvocations < budget.gitLimit) {
+        budget.gitInvocations += 1;
+        budget.referenceQueries += 1;
+        searchedCount += 1;
+        found = await grepReferences(directory, definition.name);
+      } else {
+        found = { references: [], incomplete: false };
+        tripped = true;
+      }
       byName.set(definition.name, found);
+      if (found.incomplete) failedNames.push(definition.name);
     }
-    const references = found
-      .filter((reference) => reference.path !== definition.path || reference.line !== definition.line)
-      .slice(0, MAX_REFERENCES_PER_DEFINITION);
-    traced.push({ definition, references });
+    const kept = found.references.filter(
+      (reference) => reference.path !== definition.path || reference.line !== definition.line,
+    );
+    if (kept.length > MAX_REFERENCES_PER_DEFINITION) {
+      const prioritized = [
+        ...kept.filter((reference) => changedPaths.has(reference.path)),
+        ...kept.filter((reference) => !changedPaths.has(reference.path)),
+      ].slice(0, MAX_REFERENCES_PER_DEFINITION);
+      traced.push({
+        definition,
+        references: prioritized,
+        allReferences: kept,
+        ...(found.incomplete ? { searchIncomplete: true } : {}),
+      });
+      continue;
+    }
+    traced.push({
+      definition,
+      references: kept,
+      ...(found.incomplete ? { searchIncomplete: true } : {}),
+    });
+  }
+  if (budget !== undefined && failedNames.length > 0) {
+    budget.omissions.push(
+      `Reference search incomplete: git search failed for ${failedNames.length} of ${totalDistinctNames} changed definition name(s): ${failedNames.join(", ")}.`,
+    );
+  }
+  if (budget !== undefined && tripped) {
+    budget.omissions.push(
+      `Preflight budget reached: reference search covered ${searchedCount} of ${totalDistinctNames} changed definitions.`,
+    );
+  }
+  if (budget !== undefined && abortTripped) {
+    budget.omissions.push(
+      `Review cancelled: the caller aborted the request; reference search covered ${searchedCount} of ${totalDistinctNames} changed definitions.`,
+    );
   }
   return traced;
 }
@@ -183,8 +254,10 @@ export function untracedDefinitions(
 ): readonly TracedDefinition[] {
   return traced
     .map((entry) => ({
-      definition: entry.definition,
-      references: entry.references.filter((reference) => !cites(report, reference.path, reference.line)),
+      ...entry,
+      references: (entry.allReferences ?? entry.references).filter(
+        (reference) => !cites(report, reference.path, reference.line),
+      ),
     }))
     .filter((entry) => entry.references.length > 0);
 }

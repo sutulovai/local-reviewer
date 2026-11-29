@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -62,4 +62,43 @@ test("every accepted reason phrase sets the rule case-insensitively", () => {
 
 test("the word comment alone sets no rule", () => {
   assert.equal(requiresCommentReason("Comments follow the style guide."), false);
+});
+
+test("an instruction file symlinked from outside the checkout sets no rule", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "local-reviewer-comment-rule-"));
+  const outside = await mkdtemp(path.join(tmpdir(), "local-reviewer-comment-rule-out-"));
+  try {
+    await writeFile(path.join(outside, "AGENTS.md"), REASON_RULE);
+    await symlink(path.join(outside, "AGENTS.md"), path.join(root, "AGENTS.md"));
+    assert.equal(await commentRulePresent(root), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    await rm(outside, { recursive: true, force: true });
+  }
+});
+
+test("an instruction file symlinked to a file inside the checkout still sets the rule", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "local-reviewer-comment-rule-"));
+  try {
+    await mkdir(path.join(root, "rules"), { recursive: true });
+    await writeFile(path.join(root, "rules", "AGENTS.md"), REASON_RULE);
+    await symlink(path.join(root, "rules", "AGENTS.md"), path.join(root, "AGENTS.md"));
+    assert.equal(await commentRulePresent(root), true);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("an instruction file that is a directory sets no rule", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "local-reviewer-comment-rule-"));
+  try {
+    await mkdir(path.join(root, "AGENTS.md"));
+    assert.equal(await commentRulePresent(root), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("an instruction file above the read limit sets no rule", async () => {
+  assert.equal(await ruleIn({ "AGENTS.md": `${REASON_RULE}\n${"x".repeat(1024 * 1024)}` }), false);
 });

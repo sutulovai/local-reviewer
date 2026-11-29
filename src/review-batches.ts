@@ -1,21 +1,26 @@
-import type { TracedDefinition } from "./changed-definitions.js";
+import type { DefinitionReference, TracedDefinition } from "./changed-definitions.js";
+import type { DispatchCounts } from "./review-coverage.js";
 import {
   NOT_FINDINGS_HEADING_TEXT,
   NOT_VERIFIED_HEADING_TEXT,
   batchReportParts,
   findingCitation,
 } from "./report-shape.js";
-import type { ReviewInput } from "./review-selection.js";
+import type { PreflightBudget, ReviewInput } from "./review-selection.js";
 
 export const MAX_CONCURRENT_BATCHES = 3;
 
 export function batchConcurrency(env: Partial<Record<string, string>> = process.env): number {
   const raw = env.LOCAL_REVIEWER_BATCH_CONCURRENCY;
   if (raw === undefined) return MAX_CONCURRENT_BATCHES;
-  const parsed = Number.parseInt(raw, 10);
-  return Number.isInteger(parsed) && parsed >= 1 && parsed <= MAX_CONCURRENT_BATCHES
-    ? parsed
-    : MAX_CONCURRENT_BATCHES;
+  const trimmed = raw.trim();
+  if (/^[0-9]+$/.test(trimmed)) {
+    const parsed = Number(trimmed);
+    if (parsed >= 1) return Math.min(parsed, MAX_CONCURRENT_BATCHES);
+  }
+  throw new Error(
+    `Invalid LOCAL_REVIEWER_BATCH_CONCURRENCY "${raw}": not an integer from 1 to ${MAX_CONCURRENT_BATCHES}; refused instead of silently substituting the default ${MAX_CONCURRENT_BATCHES}.`,
+  );
 }
 
 export const ASK_BATCH_THRESHOLD = 5;
@@ -28,9 +33,12 @@ export type RequestedBatches = number | "all";
 export function batchesInput(input: unknown): RequestedBatches | undefined {
   if (typeof input !== "object" || input === null) return undefined;
   const batches = (input as { batches?: unknown }).batches;
+  if (batches === undefined) return undefined;
   if (batches === "all") return "all";
   if (typeof batches === "number" && Number.isInteger(batches) && batches >= 1) return batches;
-  return undefined;
+  throw new Error(
+    `Invalid batches ${JSON.stringify(batches)}: must be a positive integer or "all"; refused instead of silently ignored.`,
+  );
 }
 
 export function needsBatchesQuestion(requested: RequestedBatches | undefined, planned: number): boolean {
@@ -52,12 +60,13 @@ export function batchesQuestionResult(
     content: [
       coverage,
       "",
+      "How many batches should the review run, or should it run all of them?",
+      "",
       `The review would run ${batches.length} batches:`,
       ...batches.map((batch) => `- ${batch.name}`),
       "",
       `Worst-case time: about ${minutes} minutes (ten minutes per batch, ${batches.length} batches, ${concurrency} running at once).`,
       "",
-      "How many batches should the review run, or should it run all of them?",
       UNATTENDED_BATCHES_INSTRUCTION,
     ].join("\n"),
   };
@@ -83,11 +92,81 @@ export interface BatchPlan {
   readonly batches: readonly ReviewBatch[];
 }
 
+export type BatchFailure = "setup-error" | "failed" | "timeout" | "empty" | "cancelled";
+
 export interface BatchOutcome {
   readonly name: string;
   readonly paths: readonly string[];
   readonly report: string | null;
+  readonly failure?: BatchFailure;
+  readonly failureDetail?: string;
   readonly deferred?: boolean;
+}
+
+export type BatchRunOutcome = Pick<BatchOutcome, "report" | "failure" | "failureDetail"> & {
+  readonly unconfirmedRemoval?: string;
+};
+
+const SECRET_VALUE_PATTERN = /\b(api[_-]?key|access[_-]?token|token|secret|password|authorization)s?\b\s*[:=]\s*\S+/gi;
+const BEARER_PATTERN = /\bbearer\s+\S+/gi;
+const LONG_BLOB_PATTERN = /[A-Za-z0-9_-]{24,}/g;
+
+export function sanitizeDetail(text: string): string {
+  return text
+    .replace(SECRET_VALUE_PATTERN, "$1=<redacted>")
+    .replace(BEARER_PATTERN, "Bearer <redacted>")
+    .replace(LONG_BLOB_PATTERN, "<redacted>");
+}
+
+function failureLabel(outcome: Pick<BatchOutcome, "failure">): string {
+  switch (outcome.failure) {
+    case "timeout":
+      return "timed out";
+    case "cancelled":
+      return "was cancelled";
+    case "setup-error":
+      return "failed: session setup error";
+    case "failed":
+      return "failed";
+    default:
+      return "returned no report";
+  }
+}
+
+export function batchFailureSummary(outcomes: readonly BatchRunOutcome[]): string {
+  const counts = new Map<string, number>();
+  for (const outcome of outcomes) {
+    if (outcome.report !== null && outcome.report.trim() !== "") continue;
+    const label = failureLabel(outcome);
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  return [...counts].map(([label, count]) => `${count} ${label}`).join(", ");
+}
+
+export function patchesSentCount(attemptedBatches: readonly ReviewBatch[]): number {
+  return attemptedBatches.reduce(
+    (total, batch) =>
+      total + batch.inputs.filter((input) => input.patch !== null && !batch.omitted.has(input.path)).length,
+    0,
+  );
+}
+
+export function batchDispatch(
+  planned: number,
+  attemptedBatches: readonly ReviewBatch[],
+  outcomes: readonly BatchRunOutcome[],
+  deferredBatches: readonly ReviewBatch[],
+): DispatchCounts {
+  const attempted = attemptedBatches.length;
+  const completed = outcomes.filter((outcome) => outcome.report !== null && outcome.report.trim() !== "").length;
+  return {
+    planned,
+    attempted,
+    completed,
+    failed: attempted - completed,
+    deferred: deferredBatches.length,
+    patchesSent: patchesSentCount(attemptedBatches),
+  };
 }
 
 function byPath(a: string, b: string): number {
@@ -119,37 +198,6 @@ function commonDirectory(paths: readonly string[]): string {
 function commonDirectoryDepth(paths: readonly string[]): number {
   const directory = commonDirectory(paths);
   return directory === "" ? 0 : directory.split("/").length;
-}
-
-function componentsOf(paths: readonly string[], traced: readonly TracedDefinition[]): string[][] {
-  const parent = new Map<string, string>();
-  for (const path of paths) parent.set(path, path);
-  const find = (path: string): string => {
-    const root = parent.get(path);
-    if (root === undefined || root === path) return root ?? path;
-    const top = find(root);
-    parent.set(path, top);
-    return top;
-  };
-  const candidates = new Set(paths);
-  for (const entry of traced) {
-    const defined = entry.definition.path;
-    if (!candidates.has(defined)) continue;
-    for (const reference of entry.references) {
-      if (reference.path === defined || !candidates.has(reference.path)) continue;
-      const a = find(defined);
-      const b = find(reference.path);
-      if (a !== b) parent.set(a, b);
-    }
-  }
-  const groups = new Map<string, string[]>();
-  for (const path of paths) {
-    const root = find(path);
-    const members = groups.get(root) ?? [];
-    members.push(path);
-    groups.set(root, members);
-  }
-  return [...groups.values()];
 }
 
 function splitGroup(
@@ -248,16 +296,20 @@ function mergeSmallGroups(
   return current;
 }
 
+function referencesOf(entry: TracedDefinition): readonly DefinitionReference[] {
+  return entry.allReferences ?? entry.references;
+}
+
 function entryPointsOf(
   paths: readonly string[],
-  traced: readonly TracedDefinition[],
-  changedPaths: ReadonlySet<string>,
+  entriesByPath: ReadonlyMap<string, readonly TracedDefinition[]>,
+  external: ReadonlySet<TracedDefinition>,
 ): readonly string[] {
-  const members = new Set(paths);
   const names = new Set<string>();
-  for (const entry of traced) {
-    if (!members.has(entry.definition.path)) continue;
-    if (entry.references.some((reference) => !changedPaths.has(reference.path))) names.add(entry.definition.name);
+  for (const path of paths) {
+    for (const entry of entriesByPath.get(path) ?? []) {
+      if (external.has(entry)) names.add(entry.definition.name);
+    }
   }
   return [...names].sort(byPath);
 }
@@ -293,18 +345,22 @@ function uniqueBatchNames(pathGroups: readonly (readonly string[])[]): readonly 
 
 function buildContext(
   paths: readonly string[],
-  traced: readonly TracedDefinition[],
+  referencingEntries: ReadonlyMap<string, readonly TracedDefinition[]>,
+  tracedOrder: ReadonlyMap<TracedDefinition, number>,
   batchOfPath: ReadonlyMap<string, number>,
   patchText: ReadonlyMap<string, string>,
   budget: number,
 ): readonly ContextPatch[] {
   const members = new Set(paths);
+  const matched = new Set<TracedDefinition>();
+  for (const path of paths) {
+    for (const entry of referencingEntries.get(path) ?? []) matched.add(entry);
+  }
   const needed = new Map<string, string>();
-  for (const entry of traced) {
+  for (const entry of [...matched].sort((a, b) => (tracedOrder.get(a) ?? 0) - (tracedOrder.get(b) ?? 0))) {
     const defined = entry.definition.path;
     if (members.has(defined)) continue;
     if (batchOfPath.get(defined) === undefined) continue;
-    if (!entry.references.some((reference) => members.has(reference.path))) continue;
     if (!needed.has(defined)) needed.set(defined, entry.definition.name);
   }
   const context: ContextPatch[] = [];
@@ -327,6 +383,7 @@ export function planBatches(
   inputs: readonly ReviewInput[],
   traced: readonly TracedDefinition[],
   limit: number,
+  budget?: PreflightBudget,
 ): BatchPlan {
   const candidates = inputs.filter((input) => input.excluded === null);
   candidates.sort((a, b) => byPath(a.path, b.path));
@@ -345,10 +402,53 @@ export function planBatches(
       ],
     };
   }
-  const pieces = componentsOf(paths, traced).flatMap((component) => splitGroup(component, patchChars, limit));
+  const parent = new Map<string, string>();
+  for (const path of paths) parent.set(path, path);
+  const find = (path: string): string => {
+    const root = parent.get(path);
+    if (root === undefined || root === path) return root ?? path;
+    const top = find(root);
+    parent.set(path, top);
+    return top;
+  };
+  const entriesByPath = new Map<string, TracedDefinition[]>();
+  const externalEntries = new Set<TracedDefinition>();
+  const referencingEntries = new Map<string, TracedDefinition[]>();
+  const tracedOrder = new Map<TracedDefinition, number>();
+  if (budget !== undefined) budget.groupScans += 1;
+  for (const entry of traced) {
+    tracedOrder.set(entry, tracedOrder.size);
+    const defined = entry.definition.path;
+    const own = entriesByPath.get(defined) ?? [];
+    own.push(entry);
+    entriesByPath.set(defined, own);
+    if (referencesOf(entry).some((reference) => !changedPaths.has(reference.path))) {
+      externalEntries.add(entry);
+    }
+    for (const reference of referencesOf(entry)) {
+      const refs = referencingEntries.get(reference.path) ?? [];
+      refs.push(entry);
+      referencingEntries.set(reference.path, refs);
+    }
+    if (!parent.has(defined)) continue;
+    for (const reference of referencesOf(entry)) {
+      if (reference.path === defined || !parent.has(reference.path)) continue;
+      const a = find(defined);
+      const b = find(reference.path);
+      if (a !== b) parent.set(a, b);
+    }
+  }
+  const components = new Map<string, string[]>();
+  for (const path of paths) {
+    const root = find(path);
+    const members = components.get(root) ?? [];
+    members.push(path);
+    components.set(root, members);
+  }
+  const pieces = [...components.values()].flatMap((component) => splitGroup(component, patchChars, limit));
   const named = mergeSmallGroups(pieces, patchChars, limit).map((group) => ({
     paths: group,
-    entryPoints: entryPointsOf(group, traced, changedPaths),
+    entryPoints: entryPointsOf(group, entriesByPath, externalEntries),
   }));
   named.sort((a, b) => {
     const aEntry = a.entryPoints.length > 0 ? 0 : 1;
@@ -371,7 +471,14 @@ export function planBatches(
       (total, path) => (omitted.has(path) ? total : total + (patchChars.get(path) ?? 0)),
       0,
     );
-    const context = buildContext(group.paths, traced, batchOfPath, patchText, limit - included);
+    const context = buildContext(
+      group.paths,
+      referencingEntries,
+      tracedOrder,
+      batchOfPath,
+      patchText,
+      limit - included,
+    );
     return {
       name: names[index] ?? "",
       inputs: candidates.filter((input) => group.paths.includes(input.path)),
@@ -382,18 +489,35 @@ export function planBatches(
   return { batches };
 }
 
-export function mergeBatchResults(outcomes: readonly BatchOutcome[]): string {
+function notReviewedReason(outcome: BatchOutcome): string {
+  if (outcome.deferred === true) {
+    return "Not reviewed: the requested batch count stopped before this batch.";
+  }
+  const detail = outcome.failureDetail === undefined ? "" : sanitizeDetail(outcome.failureDetail);
+  switch (outcome.failure) {
+    case "timeout":
+      return "Not reviewed: the review of this batch timed out.";
+    case "empty":
+      return "Not reviewed: the child session returned an empty report.";
+    case "cancelled":
+      return `Not reviewed: the review of this batch was cancelled${detail === "" ? "" : `: ${detail}`}.`;
+    case "setup-error":
+      return `Not reviewed: the batch failed: session setup error: ${detail === "" ? "the child session could not be created" : detail}.`;
+    case "failed":
+      return `Not reviewed: the batch failed: ${detail === "" ? "the child session's review turn failed" : detail}.`;
+    default:
+      return "Not reviewed: the review of this batch timed out or returned no report.";
+  }
+}
+
+export function mergeBatchResults(outcomes: readonly BatchOutcome[], omissions?: readonly string[]): string {
   const findingLines: string[] = [];
   const batchSections: string[] = [];
-  const seenCitations = new Set<string>();
+  const seenFindings = new Set<string>();
   let nextNumber = 0;
-  let verdict = "";
   for (const outcome of outcomes) {
     if (outcome.report === null || outcome.report.trim() === "") {
-      const reason =
-        outcome.deferred === true
-          ? "Not reviewed: the requested batch count stopped before this batch."
-          : "Not reviewed: the review of this batch timed out or returned no report.";
+      const reason = notReviewedReason(outcome);
       batchSections.push(
         [
           `## Batch: ${outcome.name} (not reviewed)`,
@@ -407,14 +531,11 @@ export function mergeBatchResults(outcomes: readonly BatchOutcome[]): string {
       continue;
     }
     const parts = batchReportParts(outcome.report);
-    if (verdict === "" && parts.verdict !== "") verdict = parts.verdict;
-    const seenBefore = new Set(seenCitations);
     for (const finding of parts.findings) {
       const citation = findingCitation(finding.text);
-      if (citation !== null) {
-        if (seenBefore.has(citation)) continue;
-        seenCitations.add(citation);
-      }
+      const key = `${citation ?? ""} ${finding.text.replace(/\s+/g, " ").trim()}`;
+      if (seenFindings.has(key)) continue;
+      seenFindings.add(key);
       nextNumber += 1;
       const [first, ...rest] = finding.text.split("\n");
       findingLines.push(`${nextNumber}. [${outcome.name}] ${first ?? ""}`, ...rest);
@@ -433,7 +554,20 @@ export function mergeBatchResults(outcomes: readonly BatchOutcome[]): string {
     batchSections.push(lines.join("\n"));
   }
   const attempted = outcomes.filter((outcome) => outcome.deferred !== true).length;
-  const head = verdict !== "" ? verdict : `The review ran in ${attempted} batches; the findings follow.`;
+  const failed = outcomes.filter(
+    (outcome) => outcome.deferred !== true && (outcome.report === null || outcome.report.trim() === ""),
+  ).length;
+  const batchWord = attempted === 1 ? "batch" : "batches";
+  const count = findingLines.length;
+  const failurePart =
+    failed === 0 ? "" : `; ${batchFailureSummary(outcomes.filter((outcome) => outcome.deferred !== true))}`;
+  const head =
+    count > 0
+      ? `The review found ${count} finding${count === 1 ? "" : "s"} across ${attempted} ${batchWord}${failurePart}.`
+      : failed === 0
+        ? `The review found no defects across ${attempted} ${batchWord}.`
+        : `The review found no findings across ${attempted} ${batchWord}${failurePart}.`;
   const findingsSection = ["## Findings", "", ...(findingLines.length > 0 ? findingLines : ["None."])].join("\n");
-  return [head, "", findingsSection, "", batchSections.join("\n\n")].join("\n");
+  const omissionLines = omissions === undefined || omissions.length === 0 ? [] : [...omissions, ""];
+  return [head, "", ...omissionLines, findingsSection, "", batchSections.join("\n\n")].join("\n");
 }

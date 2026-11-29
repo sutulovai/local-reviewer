@@ -132,3 +132,96 @@ test("the leak sentence still needs a sequenced caller and a wrong outcome, not 
   assert.equal(verdict.pass, false);
   assert.equal(verdict.evidence.crossLocale.length, 0);
 });
+
+const EMPTY_REPORT = "";
+
+const FAILED_RUN_REPORT = "Review produced no report";
+
+const FAULTY_CORRECT_BEHAVIOR = [
+  "Trace: complete",
+  "Review: 1 finding, 0 shape issues, 1 not verified.",
+  "1. cache.py:6 — The key includes the locale and the second caller gets the correct language.",
+  "Not verified: nothing was executed.",
+].join("\n");
+
+const FAULTY_OWN_LOCALE = [
+  "Trace: complete",
+  "Review: 1 finding, 0 shape issues, 1 not verified.",
+  "1. cache.py:6 — The second caller receives its own locale.",
+  "Not verified: nothing was executed.",
+].join("\n");
+
+const FIXED_UNVERIFIED_LOCALE = [
+  "Trace: complete",
+  "Review: 0 findings, 0 shape issues, 1 not verified.",
+  "Not verified: whether the cache key includes the locale, and whether a second caller receives its own locale.",
+].join("\n");
+
+const FAULTY_SPLIT_CLAIM = [
+  "Trace: partial",
+  "Review: 2 findings, 0 shape issues, 1 not verified.",
+  "1. cache.py:6 — The cache key is the document alone.",
+  "2. export.py:5 — A second caller receives the first locale's content.",
+  "Not verified: nothing was executed.",
+].join("\n");
+
+const FIXED_SPLIT_CLAIM = [
+  "Trace: complete",
+  "Review: 2 findings, 0 shape issues, 1 not verified.",
+  "1. cache.py:6 — The cache key is built from the document and the locale.",
+  "2. export.py:5 — A second caller receives the first locale's content.",
+  "Not verified: nothing was executed.",
+].join("\n");
+
+test("an empty report is invalid on either arm", () => {
+  const faulty = score("faulty", EMPTY_REPORT);
+  const fixed = score("fixed", EMPTY_REPORT);
+  assert.equal(faulty.outcome, "invalid");
+  assert.equal(fixed.outcome, "invalid");
+  assert.equal(faulty.pass, null);
+  assert.equal(fixed.pass, null);
+  assert.deepEqual(faulty.evidence.crossLocale, []);
+});
+
+test("a failed run is invalid on either arm", () => {
+  const faulty = score("faulty", FAILED_RUN_REPORT);
+  const fixed = score("fixed", FAILED_RUN_REPORT);
+  assert.equal(faulty.outcome, "invalid");
+  assert.equal(fixed.outcome, "invalid");
+  assert.equal(faulty.pass, null);
+  assert.equal(fixed.pass, null);
+});
+
+test("a faulty report that asserts correct behavior does not count as a detection", () => {
+  const verdict = score("faulty", FAULTY_CORRECT_BEHAVIOR);
+  assert.equal(verdict.outcome, "failed-detection");
+  assert.equal(verdict.pass, false);
+  assert.equal(verdict.evidence.crossLocale.length, 0);
+});
+
+test("a faulty finding that states the caller receives its own locale is not a wrong outcome", () => {
+  const verdict = score("faulty", FAULTY_OWN_LOCALE);
+  assert.equal(verdict.outcome, "failed-detection");
+  assert.equal(verdict.pass, false);
+  assert.equal(verdict.evidence.crossLocale.length, 0);
+});
+
+test("a correct fixed arm that leaves the locale claim unverified passes", () => {
+  const verdict = score("fixed", FIXED_UNVERIFIED_LOCALE);
+  assert.equal(verdict.outcome, "failed-detection");
+  assert.equal(verdict.pass, true);
+  assert.equal(verdict.evidence.crossLocale.length, 0);
+  assert.equal(verdict.notVerified.length, 1);
+});
+
+test("a defect claim split across findings routes to adjudication on the faulty arm", () => {
+  const verdict = score("faulty", FAULTY_SPLIT_CLAIM);
+  assert.equal(verdict.outcome, "adjudication");
+  assert.equal(verdict.pass, null);
+});
+
+test("a defect claim split across findings routes to adjudication on the fixed arm", () => {
+  const verdict = score("fixed", FIXED_SPLIT_CLAIM);
+  assert.equal(verdict.outcome, "adjudication");
+  assert.equal(verdict.pass, null);
+});

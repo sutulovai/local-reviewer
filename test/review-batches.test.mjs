@@ -6,15 +6,20 @@ const {
   batchesInput,
   batchesQuestionResult,
   batchConcurrency,
+  batchDispatch,
+  batchFailureSummary,
   mergeBatchResults,
   MIN_MERGE_CHARS,
   MAX_CONCURRENT_BATCHES,
   needsBatchesQuestion,
+  patchesSentCount,
   planBatches,
+  sanitizeDetail,
   selectedBatchCount,
 } = await import("../dist/review-batches.js");
 const { batchCharLimit, MAX_TOTAL_PATCH_CHARS } = await import("../dist/review-prompt.js");
-const { coverageLine } = await import("../dist/review-coverage.js");
+const { composeDiffResult, coverageLine } = await import("../dist/review-coverage.js");
+const { preflightBudget } = await import("../dist/review-selection.js");
 
 function input(path, patch, extras = {}) {
   return { path, status: "unstaged", patch, content: null, excluded: null, ...extras };
@@ -22,6 +27,31 @@ function input(path, patch, extras = {}) {
 
 function traced(path, name, references) {
   return { definition: { path, name, line: 1 }, references };
+}
+
+function scanCountingTraced(entries) {
+  let pulls = 0;
+  const proxy = new Proxy(entries, {
+    get(target, property) {
+      if (property === Symbol.iterator) {
+        return () => {
+          const iterator = target[Symbol.iterator]();
+          return {
+            [Symbol.iterator]() {
+              return this;
+            },
+            next() {
+              pulls += 1;
+              return iterator.next();
+            },
+          };
+        };
+      }
+      const value = target[property];
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return { traced: proxy, pulls: () => pulls };
 }
 
 const batchPaths = (plan) => plan.batches.map((batch) => batch.inputs.map((item) => item.path));
@@ -180,6 +210,48 @@ test("planning is deterministic on shuffled input", () => {
   );
 });
 
+test("batch planning scans the reference set a bounded number of times regardless of batch count", () => {
+  const build = (packageCount) => {
+    const inputs = [];
+    for (let index = 0; index < packageCount; index += 1) {
+      inputs.push(input(`pkg${index}/big/one.ts`, "x".repeat(450)));
+      inputs.push(input(`pkg${index}/big/two.ts`, "x".repeat(450)));
+    }
+    const tracedEntries = [
+      traced("pkg0/big/one.ts", "alpha", [{ path: "pkg1/big/one.ts", line: 2 }]),
+      traced("pkg1/big/two.ts", "beta", [{ path: "unchanged.ts", line: 3 }]),
+      traced("pkg2/big/one.ts", "gamma", []),
+      traced("pkg3/big/two.ts", "delta", [{ path: "pkg4/big/one.ts", line: 5 }]),
+      traced("pkg5/big/one.ts", "epsilon", [{ path: "also-unchanged.ts", line: 6 }]),
+    ];
+    return { inputs, traced: tracedEntries };
+  };
+  const small = build(2);
+  const smallScan = scanCountingTraced(small.traced);
+  const smallBudget = preflightBudget();
+  planBatches(small.inputs, smallScan.traced, 1000, smallBudget);
+  const large = build(8);
+  const largeScan = scanCountingTraced(large.traced);
+  const largeBudget = preflightBudget();
+  planBatches(large.inputs, largeScan.traced, 1000, largeBudget);
+
+  assert.equal(largeBudget.groupScans, smallBudget.groupScans, String(largeBudget.groupScans));
+  assert.equal(largeBudget.groupScans, 1, String(largeBudget.groupScans));
+  assert.equal(largeScan.pulls(), smallScan.pulls(), `${largeScan.pulls()} vs ${smallScan.pulls()}`);
+  assert.ok(smallBudget.groupScans > 0);
+});
+
+test("mergeBatchResults carries the preflight omission line after the head", () => {
+  const merged = mergeBatchResults(
+    [{ name: "src/a", paths: ["src/a.ts"], report: BATCH_ONE_REPORT }],
+    ["Preflight budget reached: reference search covered 300 of 412 changed definitions."],
+  );
+  assert.ok(merged.startsWith("The review found 2 findings across 1 batch."), merged);
+  const omissionAt = merged.indexOf("Preflight budget reached: reference search covered 300 of 412 changed definitions.");
+  const findingsAt = merged.indexOf("## Findings");
+  assert.ok(omissionAt > 0 && omissionAt < findingsAt, merged);
+});
+
 test("a cross-batch reference attaches the defining patch capped to the remaining budget", () => {
   const inputs = [input("mod/a/a.ts", "x".repeat(400)), input("mod/b/b.ts", "x".repeat(400))];
   const definitions = [traced("mod/a/a.ts", "runJob", [{ path: "mod/b/b.ts", line: 9 }])];
@@ -202,6 +274,33 @@ test("a context patch with no remaining budget is carried as empty and marked tr
   const consumer = plan.batches.find((batch) => batch.inputs.some((item) => item.path === "mod/b/b.ts"));
   assert.deepEqual(consumer?.context[0]?.patch, "");
   assert.equal(consumer?.context[0]?.truncated, true);
+});
+
+test("a changed caller beyond the display cap still joins the batch of the definition", () => {
+  const inputs = [
+    input("mod/a.ts", "x".repeat(21_000)),
+    input("mod/b.ts", "x".repeat(21_000)),
+    input("mod/d.ts", "x".repeat(21_000)),
+  ];
+  const displayReferences = Array.from({ length: 20 }, (_, index) => ({
+    path: `caller-${index}.py`,
+    line: index + 1,
+  }));
+  const linked = [
+    {
+      definition: { path: "mod/a.ts", name: "runJob", line: 1 },
+      references: displayReferences,
+      allReferences: [...displayReferences, { path: "mod/b.ts", line: 9 }],
+    },
+  ];
+  const linkedPlan = planBatches(inputs, linked, 50_000);
+  assert.equal(linkedPlan.batches.length, 2);
+  assert.deepEqual(
+    linkedPlan.batches.map((batch) => batch.inputs.map((item) => item.path)).sort(),
+    [["mod/a.ts", "mod/b.ts"], ["mod/d.ts"]],
+  );
+  const unlinked = [{ definition: { path: "mod/a.ts", name: "runJob", line: 1 }, references: displayReferences }];
+  assert.equal(planBatches(inputs, unlinked, 50_000).batches.length, 3);
 });
 
 const BATCH_ONE_REPORT = [
@@ -297,7 +396,7 @@ test("mergeBatchResults renumbers into one sequence and keeps a duplicate findin
     ["src/b.ts:6", 2],
     ["src/c.ts:7", 3],
   ]);
-  assert.equal(merged.includes("The request path loses its deadline guard."), true);
+  assert.ok(merged.startsWith("The review found 3 findings across 2 batches."), merged);
   assert.ok(merged.includes("## Batch: src/a"));
   assert.ok(merged.includes("## Batch: src/c"));
   assert.ok(merged.includes("Did not run the integration test"));
@@ -324,6 +423,55 @@ test("two findings in one batch that cite the same line are both kept", () => {
   assert.deepEqual(numbers, [1, 2]);
 });
 
+const QUEUE_DEADLINE_REPORT = [
+  "The queue loses its deadline guard.",
+  "",
+  "1. src/queue.ts:30 removes the deadline check, so a stuck job blocks the queue forever and no completion ever fires.",
+  "",
+  "## Not verified",
+  "",
+  "- Nothing else came up.",
+].join("\n");
+
+const QUEUE_DUPLICATE_REPORT = [
+  "The queue can download one document twice.",
+  "",
+  "1. src/queue.ts:30 re-enters the download path without a seen marker, so one job downloads the same document twice.",
+  "",
+  "## Not verified",
+  "",
+  "- Nothing else came up.",
+].join("\n");
+
+test("different defects at one location from two batches are both preserved", () => {
+  const merged = mergeBatchResults([
+    { name: "src/queue", paths: ["src/queue.ts"], report: QUEUE_DEADLINE_REPORT },
+    { name: "src/queue #2", paths: ["src/queue.ts"], report: QUEUE_DUPLICATE_REPORT },
+  ]);
+  const numbers = [...merged.matchAll(/^(\d+)\. \[[^\]]+\] src\/queue\.ts:30/gm)].map((match) =>
+    Number.parseInt(match[1], 10),
+  );
+  assert.deepEqual(numbers, [1, 2]);
+  assert.ok(merged.includes("removes the deadline check"), merged);
+  assert.ok(merged.includes("downloads the same document twice"), merged);
+});
+
+test("the merged verdict reflects the findings of every batch", () => {
+  const noDefects = [
+    "No defects found in these files.",
+    "",
+    "## Not verified",
+    "",
+    "- Nothing else came up.",
+  ].join("\n");
+  const merged = mergeBatchResults([
+    { name: "src/a", paths: ["src/a.ts"], report: noDefects },
+    { name: "src/queue", paths: ["src/queue.ts"], report: QUEUE_DUPLICATE_REPORT },
+  ]);
+  assert.ok(!merged.includes("No defects found in these files."), merged);
+  assert.ok(merged.startsWith("The review found 1 finding across 2 batches."), merged);
+});
+
 test("a batch report without a not-verified section still renders one", () => {
   const merged = mergeBatchResults([
     { name: "src/a", paths: ["src/a.ts"], report: "All checked paths behave correctly." },
@@ -332,22 +480,40 @@ test("a batch report without a not-verified section still renders one", () => {
   assert.ok(merged.includes("The reviewer stated nothing for this batch."));
 });
 
-test("batchConcurrency falls back to three when missing or invalid", () => {
+test("batchConcurrency uses the default when missing and refuses invalid values", () => {
   assert.equal(batchConcurrency({}), MAX_CONCURRENT_BATCHES);
-  assert.equal(batchConcurrency({ LOCAL_REVIEWER_BATCH_CONCURRENCY: "not-a-number" }), 3);
-  assert.equal(batchConcurrency({ LOCAL_REVIEWER_BATCH_CONCURRENCY: "0" }), 3);
-  assert.equal(batchConcurrency({ LOCAL_REVIEWER_BATCH_CONCURRENCY: "-1" }), 3);
-  assert.equal(batchConcurrency({ LOCAL_REVIEWER_BATCH_CONCURRENCY: "4" }), 3);
+  assert.equal(batchConcurrency({ LOCAL_REVIEWER_BATCH_CONCURRENCY: " 1 " }), 1);
   assert.equal(batchConcurrency({ LOCAL_REVIEWER_BATCH_CONCURRENCY: "2" }), 2);
-  assert.equal(batchConcurrency({ LOCAL_REVIEWER_BATCH_CONCURRENCY: "1" }), 1);
+  assert.equal(batchConcurrency({ LOCAL_REVIEWER_BATCH_CONCURRENCY: "4" }), 3);
+  assert.throws(
+    () => batchConcurrency({ LOCAL_REVIEWER_BATCH_CONCURRENCY: "17oops" }),
+    /LOCAL_REVIEWER_BATCH_CONCURRENCY/,
+  );
+  assert.throws(() => batchConcurrency({ LOCAL_REVIEWER_BATCH_CONCURRENCY: "0" }), /LOCAL_REVIEWER_BATCH_CONCURRENCY/);
+  assert.throws(
+    () => batchConcurrency({ LOCAL_REVIEWER_BATCH_CONCURRENCY: "-2" }),
+    /LOCAL_REVIEWER_BATCH_CONCURRENCY/,
+  );
+  assert.throws(
+    () => batchConcurrency({ LOCAL_REVIEWER_BATCH_CONCURRENCY: "not-a-number" }),
+    /LOCAL_REVIEWER_BATCH_CONCURRENCY/,
+  );
+  assert.throws(() => batchConcurrency({ LOCAL_REVIEWER_BATCH_CONCURRENCY: "2.5" }), /LOCAL_REVIEWER_BATCH_CONCURRENCY/);
 });
 
-test("batchCharLimit falls back to the prompt budget", () => {
+test("batchCharLimit uses the default when missing and refuses invalid values", () => {
   assert.equal(batchCharLimit({}), MAX_TOTAL_PATCH_CHARS);
-  assert.equal(batchCharLimit({ LOCAL_REVIEWER_BATCH_LIMIT: "not-a-number" }), MAX_TOTAL_PATCH_CHARS);
-  assert.equal(batchCharLimit({ LOCAL_REVIEWER_BATCH_LIMIT: "0" }), MAX_TOTAL_PATCH_CHARS);
-  assert.equal(batchCharLimit({ LOCAL_REVIEWER_BATCH_LIMIT: "-5" }), MAX_TOTAL_PATCH_CHARS);
-  assert.equal(batchCharLimit({ LOCAL_REVIEWER_BATCH_LIMIT: "500" }), 500);
+  assert.equal(batchCharLimit({ LOCAL_REVIEWER_BATCH_LIMIT: " 500 " }), 500);
+  assert.throws(
+    () => batchCharLimit({ LOCAL_REVIEWER_BATCH_LIMIT: "17oops" }),
+    /LOCAL_REVIEWER_BATCH_LIMIT/,
+  );
+  assert.throws(() => batchCharLimit({ LOCAL_REVIEWER_BATCH_LIMIT: "0" }), /LOCAL_REVIEWER_BATCH_LIMIT/);
+  assert.throws(() => batchCharLimit({ LOCAL_REVIEWER_BATCH_LIMIT: "-5" }), /LOCAL_REVIEWER_BATCH_LIMIT/);
+  assert.throws(
+    () => batchCharLimit({ LOCAL_REVIEWER_BATCH_LIMIT: "not-a-number" }),
+    /LOCAL_REVIEWER_BATCH_LIMIT/,
+  );
 });
 
 test("the ask-before-long-review threshold is five batches", () => {
@@ -402,12 +568,17 @@ test("the batches input accepts a positive integer or the string all", () => {
   assert.equal(batchesInput({ batches: 3 }), 3);
   assert.equal(batchesInput({ batches: 1 }), 1);
   assert.equal(batchesInput({}), undefined);
-  assert.equal(batchesInput({ batches: 0 }), undefined);
-  assert.equal(batchesInput({ batches: -2 }), undefined);
-  assert.equal(batchesInput({ batches: 2.5 }), undefined);
-  assert.equal(batchesInput({ batches: "5" }), undefined);
   assert.equal(batchesInput(null), undefined);
   assert.equal(batchesInput("text"), undefined);
+});
+
+test("the batches input refuses invalid values instead of silently ignoring them", () => {
+  assert.throws(() => batchesInput({ batches: "17oops" }), /batches/);
+  assert.throws(() => batchesInput({ batches: "5" }), /batches/);
+  assert.throws(() => batchesInput({ batches: 0 }), /batches/);
+  assert.throws(() => batchesInput({ batches: -2 }), /batches/);
+  assert.throws(() => batchesInput({ batches: 2.5 }), /batches/);
+  assert.throws(() => batchesInput({ batches: null }), /batches/);
 });
 
 test("the selected batch count clamps to the plan and ignores the input at five batches or fewer", () => {
@@ -432,7 +603,7 @@ test("a batch outside the requested count is named not reviewed with its paths a
   assert.ok(!merged.includes("timed out or returned no report"), merged);
 });
 
-test("the fallback head counts only the batches the review attempted", () => {
+test("the head counts only the batches the review attempted", () => {
   const report = [
     "1. src/a.ts:5 removes the deadline guard, so a stalled request never rejects.",
     "",
@@ -445,5 +616,211 @@ test("the fallback head counts only the batches the review attempted", () => {
     { name: "src/b", paths: ["src/b.ts"], report },
     { name: "src/z", paths: ["src/z.ts"], report: null, deferred: true },
   ]);
-  assert.match(merged, /^The review ran in 2 batches; the findings follow\./);
+  assert.match(merged, /^The review found 1 finding across 2 batches\./);
+});
+
+test("a failed batch is not counted as a clean review in the merged head", () => {
+  const merged = mergeBatchResults([{ name: "src/a", paths: ["src/a.ts"], report: null }]);
+  assert.ok(merged.startsWith("The review found no findings across 1 batch; 1 returned no report."), merged);
+  assert.ok(!merged.includes("no defects"), merged);
+});
+
+test("an empty batch report is recorded as not reviewed, not completed", () => {
+  const merged = mergeBatchResults([{ name: "src/a", paths: ["src/a.ts"], report: "   " }]);
+  assert.ok(merged.includes("## Batch: src/a (not reviewed)"), merged);
+  assert.ok(merged.includes("returned no report"), merged);
+  assert.ok(!merged.includes("no defects"), merged);
+});
+
+test("findings from completed batches are reported alongside the failed count", () => {
+  const merged = mergeBatchResults([
+    { name: "src/a", paths: ["src/a.ts"], report: null },
+    { name: "src/c", paths: ["src/c.ts"], report: BATCH_TWO_REPORT },
+  ]);
+  assert.ok(merged.startsWith("The review found 2 findings across 2 batches; 1 returned no report."), merged);
+});
+
+test("batchDispatch counts attempted, completed, failed, deferred, and patches sent from actual outcomes", () => {
+  const batches = [
+    { name: "a", inputs: [input("a.ts", "x".repeat(10)), input("blob.bin", null, { status: "untracked", excluded: "binary" })], context: [], omitted: new Set() },
+    { name: "b", inputs: [input("b.ts", "y".repeat(10))], context: [], omitted: new Set(["b.ts"]) },
+    { name: "c", inputs: [input("c.ts", "z".repeat(10))], context: [], omitted: new Set() },
+  ];
+  const dispatch = batchDispatch(5, batches, [{ report: "report" }, { report: null, failure: "setup-error", failureDetail: "create failed" }, { report: "", failure: "empty" }], [
+    { name: "d", inputs: [], context: [], omitted: new Set() },
+    { name: "e", inputs: [], context: [], omitted: new Set() },
+  ]);
+  assert.deepEqual(dispatch, { planned: 5, attempted: 3, completed: 1, failed: 2, deferred: 2, patchesSent: 2 });
+});
+
+test("a cancelled batch counts as failed and is never completed", () => {
+  const batches = [{ name: "a", inputs: [input("a.ts", "x")], context: [], omitted: new Set() }];
+  const dispatch = batchDispatch(1, batches, [{ report: null, failure: "cancelled" }], []);
+  assert.deepEqual(dispatch, { planned: 1, attempted: 1, completed: 0, failed: 1, deferred: 0, patchesSent: 1 });
+});
+
+test("patchesSentCount excludes patchless and size-omitted inputs of attempted batches", () => {
+  const batches = [
+    { name: "a", inputs: [input("a.ts", "x"), input("b.ts", null)], context: [], omitted: new Set(["a.ts"]) },
+    { name: "b", inputs: [input("c.ts", "y")], context: [], omitted: new Set() },
+  ];
+  assert.equal(patchesSentCount(batches), 1);
+});
+
+test("the question precedes the batch-name list so truncation cannot hide it", () => {
+  const coverage = coverageLine(
+    { total: 438, offered: 6, withoutPatch: 432, reasons: { "by the size limit": 432 } },
+    7,
+    { planned: 7, attempted: 0, completed: 0, failed: 0, deferred: 7, patchesSent: 0 },
+  );
+  const batches = Array.from({ length: 28 }, (_, index) => ({
+    name: `src/b${index}`,
+    inputs: [],
+    context: [],
+    omitted: new Set(),
+  }));
+  const result = batchesQuestionResult(coverage, batches, 3);
+  const questionAt = result.content.indexOf("How many batches should the review run");
+  const listAt = result.content.indexOf("The review would run 28 batches:");
+  assert.equal(result.content.split("\n")[0], coverage);
+  assert.ok(result.content.includes("No patches sent."), result.content);
+  assert.ok(questionAt !== -1 && questionAt < listAt, result.content);
+});
+
+test("six planned with one selected that fails states the failed batch and the five deferred ones", () => {
+  const selected = { name: "src/a", inputs: [input("src/a.ts", "x".repeat(20))], context: [], omitted: new Set() };
+  const deferredNames = ["src/b", "src/c", "src/d", "src/e", "src/f"];
+  const deferred = deferredNames.map((name) => ({
+    name,
+    inputs: [input(`${name}/one.ts`, "x".repeat(20))],
+    context: [],
+    omitted: new Set(),
+  }));
+  const dispatch = batchDispatch(6, [selected], [{ report: null }], deferred);
+  const merged = mergeBatchResults([
+    { name: selected.name, paths: ["src/a.ts"], report: null },
+    ...deferred.map((batch) => ({
+      name: batch.name,
+      paths: batch.inputs.map((batchInput) => batchInput.path),
+      report: null,
+      deferred: true,
+    })),
+  ]);
+  const composed = composeDiffResult(
+    merged,
+    [],
+    [],
+    [input("src/a.ts", "x".repeat(20))],
+    "Reviewed by p/m in a read-only session.",
+    6,
+    new Set(),
+    undefined,
+    true,
+    dispatch,
+  );
+  assert.match(
+    composed,
+    /^Coverage: 1 changed path, 1 offered with its patch, 0 listed without one\. 6 batches planned, 1 attempted, 0 completed, 1 failed, 5 deferred\./,
+  );
+  assert.ok(composed.includes("## Batch: src/a (not reviewed)"), composed);
+  for (const name of deferredNames) {
+    assert.ok(composed.includes(`## Batch: ${name} (not reviewed)`), name);
+  }
+  assert.ok(composed.includes("the requested batch count stopped before this batch"), composed);
+  assert.ok(composed.includes("1 returned no report"), composed);
+  assert.ok(!composed.includes("found no defects"), composed);
+});
+
+test("a session setup error is named as its kind in the batch section and the head", () => {
+  const merged = mergeBatchResults([
+    { name: "src/a", paths: ["src/a.ts"], report: null, failure: "setup-error", failureDetail: "model setup rejected: gpustack/glm-5.3-flash is not available" },
+    { name: "src/c", paths: ["src/c.ts"], report: BATCH_TWO_REPORT },
+  ]);
+  assert.ok(merged.includes("## Batch: src/a (not reviewed)"), merged);
+  assert.ok(
+    merged.includes(
+      "Not reviewed: the batch failed: session setup error: model setup rejected: gpustack/glm-5.3-flash is not available.",
+    ),
+    merged,
+  );
+  assert.ok(merged.startsWith("The review found 2 findings across 2 batches; 1 failed: session setup error."), merged);
+  assert.ok(!merged.includes("timed out or returned no report"), merged);
+});
+
+test("a timeout outcome is named as a timeout, not folded into a generic empty result", () => {
+  const merged = mergeBatchResults([{ name: "src/a", paths: ["src/a.ts"], report: null, failure: "timeout" }]);
+  assert.ok(merged.includes("Not reviewed: the review of this batch timed out."), merged);
+  assert.ok(merged.startsWith("The review found no findings across 1 batch; 1 timed out."), merged);
+});
+
+test("an empty outcome names the empty result kind", () => {
+  const merged = mergeBatchResults([{ name: "src/a", paths: ["src/a.ts"], report: null, failure: "empty" }]);
+  assert.ok(merged.includes("Not reviewed: the child session returned an empty report."), merged);
+  assert.ok(merged.startsWith("The review found no findings across 1 batch; 1 returned no report."), merged);
+});
+
+test("a cancelled batch is its own kind and never reads as a timeout", () => {
+  const merged = mergeBatchResults([{ name: "src/a", paths: ["src/a.ts"], report: null, failure: "cancelled" }]);
+  assert.ok(merged.includes("Not reviewed: the review of this batch was cancelled."), merged);
+  assert.ok(merged.startsWith("The review found no findings across 1 batch; 1 was cancelled."), merged);
+  assert.ok(!merged.includes("timed out"), merged);
+});
+
+test("a cancelled batch's failure detail names the abort in the merged section", () => {
+  const merged = mergeBatchResults([
+    { name: "src/a", paths: ["src/a.ts"], report: null, failure: "cancelled", failureDetail: "the caller aborted the review" },
+  ]);
+  assert.ok(
+    merged.includes("Not reviewed: the review of this batch was cancelled: the caller aborted the review."),
+    merged,
+  );
+  assert.ok(!merged.includes("timed out"), merged);
+});
+
+test("with no successful batches the head names the failure kinds and never claims a clean review", () => {
+  const merged = mergeBatchResults([
+    { name: "src/a", paths: ["src/a.ts"], report: null, failure: "setup-error", failureDetail: "model setup rejected: no such model" },
+    { name: "src/b", paths: ["src/b.ts"], report: null, failure: "timeout" },
+  ]);
+  assert.ok(
+    merged.startsWith("The review found no findings across 2 batches; 1 failed: session setup error, 1 timed out."),
+    merged,
+  );
+  assert.ok(!merged.includes("no defects"), merged);
+});
+
+test("batchFailureSummary names each failure kind with its count and skips completed batches", () => {
+  assert.equal(
+    batchFailureSummary([
+      { report: null, failure: "setup-error", failureDetail: "x" },
+      { report: null, failure: "timeout" },
+      { report: null, failure: "cancelled" },
+      { report: "text" },
+    ]),
+    "1 failed: session setup error, 1 timed out, 1 was cancelled",
+  );
+  assert.equal(batchFailureSummary([{ report: "text" }]), "");
+});
+
+test("a credential-shaped failure detail is redacted before it reaches the merged result", () => {
+  const merged = mergeBatchResults([
+    {
+      name: "src/a",
+      paths: ["src/a.ts"],
+      report: null,
+      failure: "setup-error",
+      failureDetail: "create failed for ghp_16C7e42F292c6912E7710c838347Ae178B4a with token=sk-live-abcdef0123456789abcdef",
+    },
+  ]);
+  assert.ok(merged.includes("## Batch: src/a (not reviewed)"), merged);
+  assert.ok(!merged.includes("ghp_16C7e42F292c6912E7710c838347Ae178B4a"), merged);
+  assert.ok(!merged.includes("sk-live-abcdef0123456789abcdef"), merged);
+  assert.ok(merged.includes("token=<redacted>"), merged);
+});
+
+test("a non-sensitive failure detail survives sanitization unchanged", () => {
+  assert.equal(
+    sanitizeDetail("model setup rejected: gpustack/glm-5.3-flash is not available"),
+    "model setup rejected: gpustack/glm-5.3-flash is not available",
+  );
 });

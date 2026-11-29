@@ -115,3 +115,14 @@ class PublicFixtureTests(unittest.TestCase):
             )
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(list(Path(directory).iterdir()), [sentinel])
+
+    def test_destination_inside_plugin_repository_is_refused(self):
+        for target in (ROOT, ROOT / "evals" / "cache-identity" / "scratch"):
+            with self.subTest(target=str(target)):
+                result = subprocess.run(
+                    [sys.executable, ROOT / "scripts/prepare_case.py", "fixed", target],
+                    capture_output=True, text=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("inside the plugin repository", result.stderr)
+                self.assertFalse(target.joinpath("cache.py").exists())

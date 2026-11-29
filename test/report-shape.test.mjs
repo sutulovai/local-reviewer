@@ -403,6 +403,41 @@ test("composeShapedReport omits the issues block when the report is clean", () =
   assert.equal(composeShapedReport(CLEAN_REPORT).includes("Shape issues the reviewer did not fix:"), false);
 });
 
+test("composeShapedReport shape-checks the reviewer text, not the appended lists", () => {
+  const reviewerReport = [
+    "Review: no defects found.",
+  ].join("\n");
+  const body = [
+    reviewerReport,
+    "",
+    "Added comments the reviewer did not address:",
+    "- src/offered.ts:5",
+    "",
+    "Changed definitions the reviewer did not trace:",
+    "- runJob at src/offered.ts:20, reference not cited:",
+    "  - src/other.ts:3",
+    "",
+    "Documented limits not reported as defects:",
+    "- src/export.ts:7",
+  ].join("\n");
+  const shaped = composeShapedReport(body, reviewerReport);
+  assert.equal(shaped.includes("no_numbered_findings"), false);
+  assert.equal(shaped.includes("Shape issues the reviewer did not fix:"), false);
+  assert.match(shaped, /^Review: 0 findings, no shape issues/);
+});
+
+test("composeShapedReport still reports an unnumbered finding stated in the reviewer text", () => {
+  const reviewerReport = [
+    "Review: one defect found.",
+    "",
+    "- src/timeout.ts:12 removes the deadline guard, so a stalled request never rejects and no error reaches the caller.",
+  ].join("\n");
+  const body = `${reviewerReport}\n\nAdded comments the reviewer did not address:\n- src/offered.ts:5`;
+  const shaped = composeShapedReport(body, reviewerReport);
+  assert.equal(shaped.includes("no_numbered_findings"), true);
+  assert.match(shaped, /^Review: 0 findings, 1 shape issue/);
+});
+
 test("the review prompt asks for the exported not-verified heading and one numbering sequence", () => {
   const prompt = reviewPrompt([], [], []);
   assert.equal(prompt.includes(`## ${NOT_VERIFIED_HEADING_TEXT}`), true);

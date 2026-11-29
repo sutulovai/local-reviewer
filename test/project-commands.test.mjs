@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -400,4 +400,105 @@ test("a report naming a command from an unchanged definition counts as a mention
   assert.deepEqual(unmentionedCommands("the lint script fails", facts), []);
   assert.deepEqual(unmentionedCommands("npm run lint passes", facts), []);
   assert.equal(unmentionedCommands("package.json scripts are untouched", facts).length, 1);
+});
+
+test("a definition file behind a symlinked ancestor directory is not read", async () => {
+  const root = await treeRoot("local-reviewer-commands-link-", {
+    "checkout/app/keep.ts": "code\n",
+    "outside/package.json": JSON.stringify({ scripts: { lint: "eslint src" } }),
+  });
+  try {
+    await symlink(path.join(root, "outside"), path.join(root, "checkout", "app", "link"));
+    const facts = await projectCommandFacts([input("app/link/whatever.ts", "code\n")], path.join(root, "checkout"));
+    assert.deepEqual(facts.commands, []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a definition file behind a symlinked ancestor inside the checkout is still read", async () => {
+  const root = await treeRoot("local-reviewer-commands-link-", {
+    "checkout/app/real/package.json": JSON.stringify({ scripts: { lint: "eslint src" } }),
+  });
+  try {
+    await symlink(path.join(root, "checkout", "app", "real"), path.join(root, "checkout", "app", "link"));
+    const facts = await projectCommandFacts([input("app/link/whatever.ts", "code\n")], path.join(root, "checkout"));
+    assert.deepEqual(facts.commands, [{ command: "npm run lint", where: "app/link/package.json (unchanged)" }]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("an unchanged definition file symlinked outside the checkout is not read", async () => {
+  const root = await treeRoot("local-reviewer-commands-link-", {
+    "checkout/frontend/app/src/main.ts": "code\n",
+    "outside/package.json": JSON.stringify({ scripts: { lint: "eslint src" } }),
+  });
+  try {
+    await symlink(
+      path.join(root, "outside", "package.json"),
+      path.join(root, "checkout", "frontend", "app", "package.json"),
+    );
+    const facts = await projectCommandFacts([input("frontend/app/src/main.ts", "code\n")], path.join(root, "checkout"));
+    assert.deepEqual(facts.commands, []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+const SHARED_SCRIPT_CLIENT = JSON.stringify({ scripts: { test: "vitest run" } });
+const SHARED_SCRIPT_SERVER = JSON.stringify({ scripts: { test: "node --test" } });
+
+test("a shared script name in one package's scope clears that command and never assesses the other package", async () => {
+  const root = await treeRoot("local-reviewer-commands-shared-", {
+    "client/package.json": SHARED_SCRIPT_CLIENT,
+    "server/package.json": SHARED_SCRIPT_SERVER,
+  });
+  try {
+    const facts = await projectCommandFacts([input("client/src/app.ts", "code\n")], root);
+    assert.deepEqual(facts.commands, [
+      { command: "npm run test", where: "client/package.json (unchanged)" },
+    ]);
+    assert.deepEqual(unmentionedCommands("npm run test passes", facts), []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a report citing the defining path clears only that package's shared command", async () => {
+  const facts = await factsFor([
+    input("client/package.json", SHARED_SCRIPT_CLIENT),
+    input("server/package.json", SHARED_SCRIPT_SERVER),
+  ]);
+  assert.deepEqual(unmentionedCommands("the client/package.json test script still passes", facts), [
+    { command: "npm run test", where: "server/package.json scripts" },
+  ]);
+});
+
+test("a bare shared name with both commands in scope clears neither", async () => {
+  const facts = await factsFor([
+    input("client/package.json", SHARED_SCRIPT_CLIENT),
+    input("server/package.json", SHARED_SCRIPT_SERVER),
+  ]);
+  assert.deepEqual(unmentionedCommands("npm run test still passes", facts), [
+    { command: "npm run test", where: "client/package.json scripts" },
+    { command: "npm run test", where: "server/package.json scripts" },
+  ]);
+  assert.deepEqual(unmentionedCommands("the test script passes", facts), [
+    { command: "npm run test", where: "client/package.json scripts" },
+    { command: "npm run test", where: "server/package.json scripts" },
+  ]);
+});
+
+test("an unchanged definition file above the read limit yields no commands", async () => {
+  const root = await treeRoot("local-reviewer-commands-big-", {
+    "app/package.json": JSON.stringify({ scripts: { lint: "eslint src" }, padding: "x".repeat(1024 * 1024) }),
+    "app/src/main.ts": "code\n",
+  });
+  try {
+    const facts = await projectCommandFacts([input("app/src/main.ts", "code\n")], root);
+    assert.deepEqual(facts.commands, []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

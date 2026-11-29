@@ -75,6 +75,67 @@ test("the unused-code rule is present when a definition has no references", () =
   assert.ok(reviewPrompt([], [], definitions).includes("only when the search above found no reference"));
 });
 
+const SEARCH_INCOMPLETE_NO_REFERENCES = [
+  {
+    definition: { path: "src/helper.ts", name: "buildTree", line: 10 },
+    references: [],
+    searchIncomplete: true,
+  },
+];
+
+test("an incomplete search is not reported as no references elsewhere", () => {
+  const prompt = reviewPrompt([], [], SEARCH_INCOMPLETE_NO_REFERENCES);
+  assert.ok(prompt.includes("(reference search incomplete: the search failed partway, listed references may not be the whole tree)"));
+  assert.equal(prompt.includes("(no references found elsewhere)"), false);
+});
+
+const INCOMPLETE_SEARCH_WITH_REFERENCES = [
+  {
+    definition: { path: "src/export.ts", name: "runJob", line: 20 },
+    references: [{ path: "src/other.ts", line: 3 }],
+    searchIncomplete: true,
+  },
+];
+
+test("an incomplete search is stated even when the entry lists references", () => {
+  const prompt = reviewPrompt([], [], INCOMPLETE_SEARCH_WITH_REFERENCES);
+  const referencesAt = prompt.indexOf("  - src/other.ts:3");
+  const noteAt = prompt.indexOf("reference search incomplete: the search failed partway");
+  assert.ok(referencesAt >= 0);
+  assert.ok(noteAt > referencesAt);
+});
+
+const TRUNCATED_REFERENCES = [
+  {
+    definition: { path: "src/export.ts", name: "runJob", line: 20 },
+    references: [
+      { path: "src/other.ts", line: 3 },
+      { path: "src/more.ts", line: 4 },
+    ],
+    allReferences: [
+      { path: "src/other.ts", line: 3 },
+      { path: "src/more.ts", line: 4 },
+      { path: "src/x.ts", line: 5 },
+      { path: "src/y.ts", line: 6 },
+      { path: "src/z.ts", line: 7 },
+    ],
+  },
+];
+
+test("a definition with hidden references states how many were not shown", () => {
+  const prompt = reviewPrompt([], [], TRUNCATED_REFERENCES);
+  assert.ok(prompt.includes("  … and 3 more references not shown."));
+  assert.ok(prompt.includes("  - src/more.ts:4"));
+  assert.equal(prompt.includes("src/x.ts:5"), false);
+});
+
+test("definitions without the search flags render without the incomplete or hidden-reference marks", () => {
+  const prompt = reviewPrompt([], [], DEFINITIONS_WITH_REFERENCES);
+  assert.equal(prompt.includes("reference search incomplete"), false);
+  assert.equal(prompt.includes("more references not shown"), false);
+  assert.ok(prompt.includes("- runJob at src/export.ts:20, referenced at:\n  - src/other.ts:3"));
+});
+
 test("the prompts require a failed read to be reported with what exists instead", () => {
   const rule = "When a read, glob or grep you needed fails or returns nothing, say in the Not verified section what path or pattern you tried and what does exist there instead";
   assert.ok(reviewPrompt([], [], []).includes(rule));
@@ -138,8 +199,19 @@ test("with no comment rule the prompts list no comment facts and ask for no comm
   }
 });
 
-test("with no comment rule the documented-limit candidates are still listed", () => {
-  const prompt = reviewPrompt([], [LIMIT_COMMENT], [], { commands: [], configFiles: [] }, false);
+test("with no comment rule the prompt lists no documented-limit candidates", () => {
+  const noFacts = { commands: [], configFiles: [] };
+  const diffPrompt = reviewPrompt([], [PLAIN_COMMENT, LIMIT_COMMENT], [], noFacts, false);
+  const batchPrompt = batchReviewPrompt(batch(["src/export.ts"]), 1, 2, [PLAIN_COMMENT, LIMIT_COMMENT], [], [], noFacts, false);
+  for (const prompt of [diffPrompt, batchPrompt]) {
+    assert.equal(prompt.includes("Documented-limit candidates"), false);
+    assert.equal(prompt.includes(`- ${LIMIT_COMMENT.path}:${LIMIT_COMMENT.line}: ${LIMIT_COMMENT.text}`), false);
+    assert.equal(prompt.includes("meets that revisit condition"), false);
+  }
+});
+
+test("with a comment rule the documented-limit candidates are listed", () => {
+  const prompt = reviewPrompt([], [LIMIT_COMMENT], []);
   assert.ok(prompt.includes("Documented-limit candidates (facts from the diffs):"));
   assert.ok(prompt.includes(`- ${LIMIT_COMMENT.path}:${LIMIT_COMMENT.line}: ${LIMIT_COMMENT.text}`));
 });
@@ -164,4 +236,27 @@ test("the unchanged-definitions sentence is absent when every command comes from
   const prompt = reviewPrompt([], [], [], LINT_FACTS);
   assert.equal(prompt.includes("although their definitions did not change"), false);
   assert.ok(prompt.includes("Project commands (facts from the changed files):"));
+});
+
+const STAGED_INPUT = {
+  path: "src/export.ts",
+  status: "staged",
+  patch: "[staged: index against HEAD]\ndiff --git a/src/export.ts b/src/export.ts\n",
+  content: null,
+  excluded: null,
+};
+
+test("the prompts tie staged patch coordinates to the index side", () => {
+  const parts = [
+    "Patch sections are labeled by side:",
+    "a staged section holds index positions (the state as staged), not current worktree lines",
+    "must not be presented as current worktree evidence",
+    "an unstaged section holds current worktree positions",
+  ];
+  const diffPrompt = reviewPrompt([STAGED_INPUT], [], []);
+  const batchPrompt = batchReviewPrompt({ name: "src", inputs: [STAGED_INPUT], context: [], omitted: new Set() }, 1, 2, [], [], []);
+  for (const prompt of [diffPrompt, batchPrompt]) {
+    for (const part of parts) assert.ok(prompt.includes(part));
+    assert.ok(prompt.includes("[staged: index against HEAD]"));
+  }
 });

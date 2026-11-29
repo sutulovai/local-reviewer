@@ -123,7 +123,7 @@ const FLOW_TEST_TIMEOUT_MS = 480_000;
 const options = { timeout: FLOW_TEST_TIMEOUT_MS, skip: model === undefined ? "LOCAL_REVIEWER_LIVE_MODEL is not set" : false };
 
 test(
-  "a live flow review traces the named behavior across both files",
+  "a live flow review traces the named behavior across both files (unverified live guarantee)",
   options,
   async (t) => {
     const { root, checkout } = await fixture();

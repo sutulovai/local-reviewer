@@ -12,6 +12,16 @@ The plugin SHALL review source without modifying the reviewed worktree or requir
 - **WHEN** a developer requests a review in a Git checkout with no remote configured
 - **THEN** the plugin can review local code and return findings and coverage directly to the developer.
 
+#### Scenario: Plugin-side Git reads use a fixed fail-closed policy
+- **WHEN** the plugin invokes Git against the reviewed checkout
+- **THEN** it runs a fixed constrained invocation policy that disables repository-local influence on read paths such as external diff, textconv, and fsmonitor
+- **AND** the plugin refuses to start a review when a required constraint cannot be enforced.
+
+#### Scenario: The support boundary is developer-controlled checkouts
+- **WHEN** the documentation states which repositories the plugin supports
+- **THEN** it states that only developer-controlled local checkouts are supported
+- **AND** it states that the plugin-side Git constraints are not a sandbox for hostile repositories.
+
 ### Requirement: Review the current diff in context
 The plugin SHALL account for staged, unstaged, and non-ignored untracked changes. It SHALL follow relevant callers, consumers, contracts, or tests beyond the diff when needed to establish impact. A diff finding SHALL identify what the change introduced, removed, or exposed. When the plan needs more than five batches and no count is given, the plugin SHALL return a question instead of reviewing. A given count SHALL select that many batches in planned order and name the rest not reviewed.
 
@@ -68,6 +78,42 @@ The plugin SHALL account for staged, unstaged, and non-ignored untracked changes
 - **THEN** the calling session calls the tool again with `batches` set to "all"
 - **AND** its reply states that it chose "all" for that reason.
 
+#### Scenario: Invalid batch and concurrency overrides are refused
+- **WHEN** a batch count or concurrency override parses to a non-positive or non-integer value
+- **THEN** the tool exposes the invalid configuration to the caller, naming the option and what actually happens, instead of silently substituting a valid default
+- **AND** a missing value uses the documented default.
+
+#### Scenario: Selection anchors on the repository top level
+- **WHEN** the plugin runs from a subdirectory of the reviewed repository
+- **THEN** staged, unstaged, and untracked selection, searches, command lookup, and instruction lookup resolve the repository's top level once and use it, not the subdirectory.
+
+#### Scenario: Raw Git names pass through unchanged
+- **WHEN** Git reports a changed name containing quotes, spaces, or other special characters
+- **THEN** the selected path is exactly the reported name
+- **AND** a rename keeps its source and destination as distinct sides of one change.
+
+#### Scenario: A staged edit and a worktree edit on one file both reach the reviewer
+- **WHEN** one file holds a staged change and a different worktree change whose net diff against HEAD is empty
+- **THEN** the reviewer receives both the staged change and the worktree change, each labeled with its side
+- **AND** neither the empty net diff nor either single side erases the other.
+
+#### Scenario: Selection works before the first commit
+- **WHEN** the repository has no commit yet and holds a staged-only file, a staged deletion, a rename, and a worktree edit
+- **THEN** selection reports each of them without assuming a commit exists.
+
+#### Scenario: A staged-only line is not presented as current worktree evidence
+- **WHEN** a patch is labeled as staged-only
+- **THEN** line coordinates taken from it are tied to that side and are not presented as current worktree lines.
+
+#### Scenario: Different defects at one location are both preserved
+- **WHEN** two batches report different defects that cite the same `path:line`
+- **THEN** both findings appear in the merged result
+- **AND** only findings with equivalent normalized text and the same evidence collapse into one.
+
+#### Scenario: The merged verdict reflects every batch
+- **WHEN** one batch reports no defects and another batch reports a defect
+- **THEN** the merged result's verdict reflects the merged findings, not the first batch's.
+
 ### Requirement: The result states its coverage
 
 The plugin SHALL compute, from the selected inputs and not from the reviewer's text, a coverage line at the top of every diff result. It SHALL state the number of changed paths, how many were offered with their patch, how many were listed without a patch and for which reason, and the number of batches. Lists the plugin appends SHALL follow the reviewer's report under their own headings.
@@ -85,6 +131,45 @@ The plugin SHALL compute, from the selected inputs and not from the reviewer's t
 - **WHEN** a changed file is excluded or cannot be inspected
 - **THEN** the report identifies the file and reason separately from reviewed files.
 
+#### Scenario: Coverage distinguishes what ran from what was planned
+- **WHEN** batches are planned, attempted, completed, failed, or deferred
+- **THEN** the coverage line and its lists distinguish planned from attempted and attempted from completed, and name each failed, deferred, excluded, or path-only input with its reason.
+
+#### Scenario: A planning question has sent zero patches
+- **WHEN** the tool returns the long-review question instead of reviewing
+- **THEN** the coverage line states that no patches were sent.
+
+#### Scenario: A selected batch that fails still names the deferred rest
+- **WHEN** six batches are planned, one is selected, and the selected child fails
+- **THEN** the result states the selected and failed batch and names the five deferred batches with their paths.
+
+#### Scenario: Path-only listings do not count as patches sent
+- **WHEN** a review offers one tracked file's patch and lists two untracked files by path only
+- **THEN** the coverage line does not count three patches sent.
+
+#### Scenario: An all-excluded diff creates no child
+- **WHEN** every selected input is excluded
+- **THEN** no child session is created and the result says why nothing was reviewed.
+
+#### Scenario: A failed or empty batch is not labeled completed
+- **WHEN** a batch timed out, errored, or returned no report
+- **THEN** the result records that batch as failed or empty, not completed.
+
+#### Scenario: Summary precedes truncatable detail
+- **WHEN** the result is longer than the host shows
+- **THEN** the coverage line, verdict, and findings precede every list the host may truncate.
+
+#### Scenario: A budgeted preflight names its omissions
+- **WHEN** the preflight exhausts its approved file, byte, or query budget
+- **THEN** the review stops expanding work, names the incomplete coverage explicitly, and never presents the result as complete
+- **AND** no repeated full-tree queries or repeated group scans run after the budget is exhausted.
+
+#### Scenario: File and byte budgets precede preflight reads
+- **WHEN** the preflight would exceed its approved file-count or aggregate read-byte budget, including reads that classify untracked files
+- **THEN** no read beyond the budget starts, the input is listed without content instead, and the omission names the category and the covered count
+- **AND** content is not retained when no consumer of the result needs it
+- **AND** a result left with no reviewable input after omissions does not report that there are no changes.
+
 ### Requirement: Trace references of changed definitions
 The plugin SHALL extract the names of functions, types, and variables that a patch defines in recognized code files by line patterns, without a parser, and SHALL find references to each name with a case-sensitive word-bounded search of the repository. The search SHALL cover tracked and untracked source, test, fixture, and configuration files and SHALL skip build output and prose files.
 
@@ -99,6 +184,22 @@ The plugin SHALL extract the names of functions, types, and variables that a pat
 #### Scenario: A name mentioned only in prose is no reference
 - **WHEN** a changed definition's name appears in a documentation or skill file and in no source or configuration file
 - **THEN** the result lists no reference for that definition.
+
+#### Scenario: A search failure is surfaced, not silent
+- **WHEN** the reference search ends other than by Git's no-matches exit — a killed process, a buffer-limit error, or another failure with empty stderr
+- **THEN** the result states that the search was incomplete instead of listing no references.
+
+#### Scenario: Truncation prioritizes changed-path references and is marked
+- **WHEN** more references exist than the displayed cap
+- **THEN** references on changed paths keep their display slots, the fact list marks the truncation, and grouping still sees the references beyond the cap.
+
+#### Scenario: A changed caller beyond the display cap still affects grouping
+- **WHEN** the twenty-first reference for a definition sits in a changed file
+- **THEN** that reference still influences batch grouping even though only twenty references are displayed.
+
+#### Scenario: A generic prose file does not displace the relevant entry point
+- **WHEN** a prose-heavy file matches the entry-point keyword search far more times than the relevant source file
+- **THEN** the flow's entry-point candidates still include the relevant source entry point.
 
 ### Requirement: Judge each reference of a changed definition
 The reviewer SHALL state for each listed reference whether the change alters what that caller receives, and when it does not, name the guard or check that prevents the effect. The plugin SHALL append any listed reference that the report does not cite, with its path and line.
@@ -150,6 +251,43 @@ Evaluation SHALL use the same neutral review request on a faulty revision and it
 - **THEN** the faulty result passes only if it explains, with source evidence, why a second locale receives the first locale's content
 - **AND** the corrected result passes only if it does not attribute that repaired defect to the corrected code.
 
+#### Scenario: An empty or failed report is invalid on either arm
+- **WHEN** either arm of a pair returns an empty report or the run failed
+- **THEN** that run is recorded as invalid, not as a detection failure or as a pass.
+
+#### Scenario: A detection requires the cause and the wrong outcome together
+- **WHEN** a faulty-arm finding states a wrong outcome without the causal claim, or a causal claim without a wrong outcome
+- **THEN** the scorer does not count that finding as having found the defect
+- **AND** wording that could connect the two but does not is routed to adjudication instead of being scored.
+
+#### Scenario: Missing verification does not fail a correct fixed arm
+- **WHEN** the corrected arm does not repeat the defect and separately states it did not verify a related claim
+- **THEN** the corrected arm passes and the unverified claim is listed as unresolved.
+
+#### Scenario: Scorer outcome categories are distinct
+- **WHEN** the scorer records a run
+- **THEN** an invalid run, a failed detection, and a confirmed detection are recorded as different outcomes, and none is counted as another.
+
+#### Scenario: The run record identifies the exact inputs
+- **WHEN** an evaluation run is recorded
+- **THEN** the record states the exact source revision and its dirty status, the built artifact identity, the model, the request text, the run identifier, the duration, whether the run completed, and the raw report reference.
+
+#### Scenario: A run record never carries machine paths
+- **WHEN** a run report or record is written into the repository
+- **THEN** it names no machine path.
+
+#### Scenario: A pair is admitted only after the oracle separates it
+- **WHEN** a faulty/fixed snapshot pair is prepared
+- **THEN** the external oracle runs on both snapshots before the pair is admitted, the faulty snapshot fails for the intended reason, and the fixed snapshot passes.
+
+#### Scenario: No ground truth reaches the reviewed inventory
+- **WHEN** the reviewer-visible inventory of a prepared pair is inspected
+- **THEN** neither snapshot contains a case catalog, a sibling or current oracle, answer-bearing names, fix history, or ancestor contributor rules, and the campaign fails when ground truth leaks.
+
+#### Scenario: A known-broken seeded case stays excluded
+- **WHEN** a seeded case's faulty revision holds a real defect so it is not a no-defect refactor
+- **THEN** the case is excluded from no-defect scoring until its owner reclassifies or repairs it append-only.
+
 ### Requirement: Report unexplained comments added by a diff
 The plugin SHALL apply the comment rule only when an instruction file at the reviewed repository's root (`AGENTS.md`, `CLAUDE.md` or `GEMINI.md`) names comments and requires a reason for them. Under that rule the reviewer SHALL report each added comment that does not name why it exists, by path and line. Without such an instruction the plugin SHALL list no comment facts, ask for no comment finding, append no unaddressed list, and state in one line that comments were not judged.
 
@@ -168,6 +306,16 @@ The plugin SHALL apply the comment rule only when an instruction file at the rev
 #### Scenario: An instruction file mentions comments without requiring a reason
 - **WHEN** an instruction file at the reviewed repository's root names comments but requires no reason for them
 - **THEN** the plugin treats the rule as absent and the result states that comments were not judged.
+
+#### Scenario: Without a comment rule only independently demonstrated behavior findings are reported
+- **WHEN** the repository sets no rule for comments
+- **THEN** the plugin skips comment grading and appends no comment lists, including no documented-limits list
+- **AND** a caller failure or a spec violation the reviewer demonstrates by reading code is reported as a numbered behavior finding, not as a comment finding.
+
+#### Scenario: A combined hunk header is excluded, not misreported
+- **WHEN** an unmerged path's patch uses combined hunk headers
+- **THEN** the added-comment and changed-definition parsers either report the correct side and line for that hunk or exclude the hunk explicitly
+- **AND** a normal hunk immediately before an unsupported one keeps its accurate side and line data.
 
 ### Requirement: Search the whole tree before reporting unused code
 Before reporting code as unused or dead, the reviewer SHALL search the whole repository for references, including tests, fixtures, configuration, and string or dynamic references.
@@ -235,6 +383,11 @@ When two reviewer configurations or two revisions are compared, each run SHALL l
 - **WHEN** one compared run loaded an instruction file that the other run did not load
 - **THEN** the acceptance record reports the runs as not comparable.
 
+#### Scenario: Each arm records what it loaded
+- **WHEN** a faulty arm and a fixed arm of one pair run
+- **THEN** each records the instruction files, skills, plugins, and tools it loaded
+- **AND** the pair is comparable only when the two loaded sets are equivalent.
+
 ### Requirement: Declare the handoffs of a whole-behavior review
 For a whole-behavior review the plugin SHALL derive one verdict line from the report's declared handoffs: complete, partial, or not declared. When the reviewer declares none, the plugin SHALL ask it once, in the same restricted session, to state the verified and unresolved handoffs, and SHALL derive the verdict from that reply. A trace with no declared handoffs SHALL be reported as not verified.
 
@@ -242,12 +395,37 @@ For a whole-behavior review the plugin SHALL derive one verdict line from the re
 - **WHEN** the first report has neither handoff section
 - **THEN** the plugin asks the reviewer once for both sections and the returned text opens with a verdict derived from the reply.
 
+#### Scenario: A verified handoff plus a missing worker is partial
+- **WHEN** the report cites both sides of one handoff and states that a needed worker was not found
+- **THEN** the verdict is partial and the missing worker is named as unresolved evidence even without a citation for it.
+
+#### Scenario: One location is not both sides of a handoff
+- **WHEN** a declared handoff's two sides resolve to one source location
+- **THEN** the trace does not count that handoff as verified on both sides.
+
+#### Scenario: A repair that closes nothing keeps the gaps open
+- **WHEN** the report lacked the handoff sections and the bounded repair reply adds no verified handoffs
+- **THEN** the result is reported as not verified and the gaps stay listed.
+
+#### Scenario: Reviewer-declared completeness
+- **WHEN** every declared handoff cites supporting evidence on both sides and the unresolved section is explicitly empty
+- **THEN** the verdict is complete and the result states that the reviewer declared it.
+
 ### Requirement: Never substitute the calling session for a failed review
 When a review times out, fails, or produces no report, the plugin SHALL return the failure together with an instruction not to review the changes in the calling session, because that session is not restricted to reading.
 
 #### Scenario: The review times out
 - **WHEN** the review exceeds its time limit and is stopped
 - **THEN** the tool result names the timeout, lists the inputs it was going to cover, and tells the calling session to report the failure instead of reviewing itself.
+
+#### Scenario: A failed terminal response is a failed turn
+- **WHEN** the child returned progress text earlier in the turn but its terminal response failed
+- **THEN** the result is a failed review, never a review assembled from the progress text, and the failure names the host's terminal status or error for the requested turn.
+
+#### Scenario: A formatting-repair failure keeps the original report
+- **WHEN** only the formatting repair fails while the original report is usable
+- **THEN** the result retains the original report and discloses the repair failure
+- **AND** an empty final text is distinguished from a rejection and from a timeout.
 
 ### Requirement: State the effect on each project command
 When a change touches source code or a configuration file of the project, the reviewer SHALL state for each command the project defines (build, lint, type check, test, migration) whether the change can make it fail, and SHALL report a finding naming the command and the file when it can.
@@ -289,6 +467,11 @@ The plugin SHALL list to the reviewer, as facts, only the check commands that th
 - **WHEN** the walk from a changed file crosses a `node_modules` directory
 - **THEN** the walk stops and no command-definition file above that directory is read.
 
+#### Scenario: A shared command name resolves per defining path
+- **WHEN** a client package and a server package each define a command with the same bare name, and the change touches only the client
+- **THEN** assessing the client command leaves the server command unassessed
+- **AND** a report mention that cannot be tied to one defining path does not clear either command.
+
 ### Requirement: List the commands the report did not mention
 
 The plugin SHALL append to the result, under its own heading, each listed command the report does not mention by its command string, its path, or its script name.
@@ -296,3 +479,22 @@ The plugin SHALL append to the result, under its own heading, each listed comman
 #### Scenario: A listed command never appears in the report
 - **WHEN** the report never mentions a listed command's name
 - **THEN** the result appends that command under its own heading, capped like the other appended lists.
+
+### Requirement: Stop on cancellation
+The plugin SHALL carry the host's abort signal through preflight, queued work, active reviews, and repair. After abort no new batch of that invocation SHALL start, and only that invocation's children SHALL be interrupted. Setup, interruption, and removal SHALL be bounded, protection SHALL not release before confirmed quiescence or removal, and unconfirmed cleanup SHALL surface with a bounded recovery path.
+
+#### Scenario: Abort stops queued and future work
+- **WHEN** the caller aborts a running review
+- **THEN** no new batch of that invocation starts and the queued batches are cancelled.
+
+#### Scenario: Only the interrupted invocation's children are interrupted
+- **WHEN** an invocation is aborted while another review runs
+- **THEN** only the aborted invocation's children are interrupted and the other review continues.
+
+#### Scenario: A child created after cancellation is not awaited forever
+- **WHEN** a child session resolves after its invocation was already cancelled
+- **THEN** the plugin bounds the wait, interrupts and removes that child, and records the outcome.
+
+#### Scenario: Unconfirmed cleanup surfaces with a bounded recovery path
+- **WHEN** cleanup cannot be confirmed within its bound
+- **THEN** the result states that removal is unconfirmed and offers the bounded recovery path instead of claiming the review stopped or freezing shell access silently.

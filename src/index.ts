@@ -6,6 +6,7 @@ import type { AddedComment } from "./comment-lines.js";
 import { commentRulePresent } from "./comment-rule.js";
 import {
   composeFlowReport,
+  declaredCompleteNote,
   findFlowEntryPoints,
   flowPrompt,
   flowRepairPrompt,
@@ -16,27 +17,107 @@ import {
 import { GUARD_MESSAGE, reviewToolViolation } from "./review-guard.js";
 import { projectCommandFacts } from "./project-commands.js";
 import type { ProjectCommandFacts } from "./project-commands.js";
-import { abortedReviewResult, delay, emptyReviewResult, errorMessage, REVIEW_TIMEOUT_MS } from "./review-limits.js";
+import {
+  ABORT_DETAIL,
+  abortedReviewResult,
+  CANCELLED_REVIEW_HEADLINE,
+  CREATE_TIMEOUT_MS,
+  delay,
+  emptyReviewResult,
+  errorMessage,
+  LATE_CREATE_WAIT_MS,
+  REVIEW_TIMEOUT_MS,
+} from "./review-limits.js";
 import {
   batchesInput,
   batchesQuestionResult,
   batchConcurrency,
+  batchDispatch,
+  batchFailureSummary,
   mergeBatchResults,
   needsBatchesQuestion,
   planBatches,
   selectedBatchCount,
   UNATTENDED_BATCHES_INSTRUCTION,
 } from "./review-batches.js";
-import type { ReviewBatch } from "./review-batches.js";
+import type { ReviewBatch, BatchRunOutcome } from "./review-batches.js";
 import { composeShapedReport } from "./report-shape.js";
-import { composeDiffResult, coverageLine, coverageCounts } from "./review-coverage.js";
+import { composeDiffResult, coverageLine, coverageCounts, allExcludedResult } from "./review-coverage.js";
+import type { DispatchCounts } from "./review-coverage.js";
 import { batchCharLimit, batchReviewPrompt, reviewPrompt } from "./review-prompt.js";
-import { selectChanges } from "./review-selection.js";
-import { childSessionModel, reviewedByLine } from "./review-session.js";
-import type { ChildSessionModel } from "./review-session.js";
+import { preflightBudget, selectChanges, withOmissions } from "./review-selection.js";
+import {
+  boundedCall,
+  boundedTurn,
+  childSessionModel,
+  mayReleaseProtection,
+  promptTurn,
+  reviewedByLine,
+  stopAndRemove,
+  unconfirmedRemovalLine,
+} from "./review-session.js";
+import type { ChildSessionModel, TerminalTurn } from "./review-session.js";
 import type { ReviewInput } from "./review-selection.js";
 
 type CreatedSession = Awaited<ReturnType<Plugin.Context["session"]["create"]>>;
+
+type ChildSetup =
+  | { readonly kind: "created"; readonly child: CreatedSession }
+  | { readonly kind: "cancelled"; readonly child: CreatedSession | undefined }
+  | { readonly kind: "timeout" }
+  | { readonly kind: "error"; readonly detail: string };
+
+async function createBoundedChild(
+  ctx: Plugin.Context,
+  parentID: string,
+  callerModel: ChildSessionModel | undefined,
+  signal: AbortSignal | undefined,
+  sleep: (milliseconds: number) => Promise<unknown> = delay,
+): Promise<ChildSetup> {
+  const createPromise = ctx.session.create({
+    parentID,
+    title: "local-reviewer",
+    model: callerModel,
+    permissions: [...READ_ONLY_PERMISSIONS],
+  });
+  const created = await boundedCall(createPromise, CREATE_TIMEOUT_MS, sleep, signal);
+  if (created.kind === "done") return { kind: "created", child: created.value };
+  if (created.kind === "rejected") return { kind: "error", detail: errorMessage(created.error) };
+  if (created.kind === "timeout") return { kind: "timeout" };
+  const late = await boundedCall(createPromise, LATE_CREATE_WAIT_MS, sleep);
+  if (late.kind === "done") return { kind: "cancelled", child: late.value };
+  return { kind: "cancelled", child: undefined };
+}
+
+function setupTimeoutDetail(): string {
+  return `session setup did not settle within ${CREATE_TIMEOUT_MS} ms`;
+}
+
+async function repairReply(
+  ctx: Plugin.Context,
+  sessionID: string,
+  startedAt: number,
+  prompt: string,
+  signal?: AbortSignal,
+): Promise<{ readonly text: string | null; readonly failure: string | undefined }> {
+  const remaining = REVIEW_TIMEOUT_MS - (Date.now() - startedAt);
+  if (remaining <= 0) return { text: null, failure: "no time remained for the repair" };
+  const outcome = await boundedTurn(promptTurn(ctx.session, sessionID, prompt), remaining, delay, signal);
+  if (outcome.kind === "cancelled") {
+    return { text: null, failure: "the repair was cancelled: the caller aborted the request" };
+  }
+  if (outcome.kind === "timeout") {
+    await ctx.session.interrupt({ sessionID }).catch(() => undefined);
+    return { text: null, failure: `the repair timed out after ${remaining} ms` };
+  }
+  if (outcome.turn.kind === "failed") {
+    return { text: null, failure: `the repair failed: ${outcome.turn.status}` };
+  }
+  if (outcome.turn.kind === "empty") {
+    return { text: null, failure: "the repair reply was empty" };
+  }
+  return { text: outcome.turn.text, failure: undefined };
+}
 
 const READ_ONLY_PERMISSIONS = [
   { action: "*", resource: "*", effect: "deny" },
@@ -45,47 +126,10 @@ const READ_ONLY_PERMISSIONS = [
   { action: "grep", resource: "*", effect: "allow" },
 ] as const;
 
-function finalAssistantText(messages: readonly unknown[]): string {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index] as { type?: string; content?: readonly { type?: string; text?: string }[] } | undefined;
-    if (message?.type !== "assistant" || message.content === undefined) continue;
-    const text = message.content
-      .filter((part) => part.type === "text")
-      .map((part) => part.text ?? "")
-      .join("")
-      .trim();
-    if (text !== "") return text;
-  }
-  return "";
-}
-
 function flowInput(input: unknown): string | undefined {
   if (typeof input !== "object" || input === null) return undefined;
   const flow = (input as { flow?: unknown }).flow;
   return typeof flow === "string" && flow !== "" ? flow : undefined;
-}
-
-async function repairReply(
-  ctx: Plugin.Context,
-  sessionID: string,
-  startedAt: number,
-  prompt: string,
-): Promise<string | null> {
-  const remaining = REVIEW_TIMEOUT_MS - (Date.now() - startedAt);
-  if (remaining <= 0) return null;
-  const answer = async (text: string): Promise<string> => {
-    await ctx.session.prompt({ sessionID, text });
-    await ctx.session.wait({ sessionID });
-    return finalAssistantText(await ctx.session.context({ sessionID }));
-  };
-  const repair = answer(prompt);
-  const repairTimedOut = await Promise.race([repair.then(() => false), delay(remaining).then(() => true)]);
-  if (repairTimedOut) {
-    await ctx.session.interrupt({ sessionID }).catch(() => undefined);
-    return null;
-  }
-  const repairText = await repair;
-  return repairText === "" ? null : repairText;
 }
 
 async function runBatchReview(
@@ -94,42 +138,69 @@ async function runBatchReview(
   parentID: string,
   callerModel: ChildSessionModel | undefined,
   prompt: string,
-): Promise<string | null> {
+  signal?: AbortSignal,
+  sleep: (milliseconds: number) => Promise<unknown> = delay,
+): Promise<BatchRunOutcome> {
+  if (signal?.aborted) return { report: null, failure: "cancelled", failureDetail: ABORT_DETAIL };
   let child: CreatedSession | undefined;
+  let needsStop = false;
+  const attempt = async (): Promise<BatchRunOutcome> => {
+    const setup = await createBoundedChild(ctx, parentID, callerModel, signal, sleep);
+    if (setup.kind === "cancelled") {
+      if (setup.child === undefined) {
+        return {
+          report: null,
+          failure: "cancelled",
+          failureDetail: `${ABORT_DETAIL}; child session creation did not settle within ${LATE_CREATE_WAIT_MS} ms after cancellation, so the child could not be removed`,
+        };
+      }
+      child = setup.child;
+      guarded.add(child.id);
+      needsStop = true;
+      return { report: null, failure: "cancelled", failureDetail: ABORT_DETAIL };
+    }
+    if (setup.kind === "timeout") {
+      return { report: null, failure: "setup-error", failureDetail: setupTimeoutDetail() };
+    }
+    if (setup.kind === "error") {
+      return { report: null, failure: "setup-error", failureDetail: setup.detail };
+    }
+    child = setup.child;
+    guarded.add(child.id);
+    const turn = await boundedTurn(promptTurn(ctx.session, child.id, prompt), REVIEW_TIMEOUT_MS, sleep, signal);
+    if (turn.kind === "cancelled") {
+      needsStop = true;
+      return { report: null, failure: "cancelled", failureDetail: ABORT_DETAIL };
+    }
+    if (turn.kind === "timeout") {
+      needsStop = true;
+      return { report: null, failure: "timeout" };
+    }
+    if (turn.turn.kind === "failed") {
+      return { report: null, failure: "failed", failureDetail: turn.turn.status };
+    }
+    if (turn.turn.kind === "empty") return { report: null, failure: "empty" };
+    return { report: turn.turn.text };
+  };
+  let outcome: BatchRunOutcome;
   try {
-    const created = await ctx.session.create({
-      parentID,
-      title: "local-reviewer",
-      model: callerModel,
-      permissions: [...READ_ONLY_PERMISSIONS],
-    });
-    child = created;
-    guarded.add(created.id);
-    const answer = async (text: string): Promise<string> => {
-      await ctx.session.prompt({ sessionID: created.id, text });
-      await ctx.session.wait({ sessionID: created.id });
-      return finalAssistantText(await ctx.session.context({ sessionID: created.id }));
-    };
-    const review = answer(prompt);
-    const timedOut = await Promise.race([
-      review.then(() => false),
-      delay(REVIEW_TIMEOUT_MS).then(() => true),
-    ]);
-    if (timedOut) {
-      review.catch(() => undefined);
-      await ctx.session.interrupt({ sessionID: created.id }).catch(() => undefined);
-      return null;
-    }
-    const text = await review;
-    return text === "" ? null : text;
-  } catch {
-    return null;
-  } finally {
-    if (child !== undefined) {
-      guarded.delete(child.id);
-      await ctx.session.remove({ sessionID: child.id }).catch(() => undefined);
-    }
+    outcome = await attempt();
+  } catch (error) {
+    outcome = { report: null, failure: "setup-error", failureDetail: errorMessage(error) };
   }
+  if (child === undefined) return outcome;
+  const cleanup = await stopAndRemove(ctx.session, child.id, needsStop || signal?.aborted === true, sleep);
+  if (mayReleaseProtection(cleanup)) guarded.delete(child.id);
+  if (!cleanup.removed) {
+    const line = unconfirmedRemovalLine(child.id, cleanup);
+    outcome = { ...outcome, unconfirmedRemoval: line };
+    if (outcome.failure === "cancelled") {
+      outcome = { ...outcome, failureDetail: `${outcome.failureDetail ?? ABORT_DETAIL}; ${line}` };
+    }
+  } else if (outcome.failure === "cancelled") {
+    outcome = { ...outcome, failureDetail: `${ABORT_DETAIL}; the child session was interrupted and removed` };
+  }
+  return outcome;
 }
 
 export async function runBatchPool(
@@ -140,39 +211,57 @@ export async function runBatchPool(
   batches: readonly ReviewBatch[],
   prompts: readonly string[],
   env: Partial<Record<string, string>> = process.env,
-): Promise<readonly (string | null)[]> {
-  const outcomes: (string | null)[] = batches.map(() => null);
+  signal?: AbortSignal,
+  sleep: (milliseconds: number) => Promise<unknown> = delay,
+): Promise<readonly BatchRunOutcome[]> {
+  const outcomes: BatchRunOutcome[] = batches.map(() => ({ report: null }));
   let next = 0;
   const workers = Array.from({ length: Math.min(batchConcurrency(env), batches.length) }, async () => {
     while (next < batches.length) {
       const index = next;
       next += 1;
-      outcomes[index] = await runBatchReview(ctx, guarded, parentID, callerModel, prompts[index] ?? "");
+      outcomes[index] = signal?.aborted
+        ? { report: null, failure: "cancelled", failureDetail: ABORT_DETAIL }
+        : await runBatchReview(ctx, guarded, parentID, callerModel, prompts[index] ?? "", signal, sleep);
     }
   });
   await Promise.all(workers);
   return outcomes;
 }
 
-async function finishFlowReport(
+export async function finishFlowReport(
   ctx: Plugin.Context,
   sessionID: string,
   startedAt: number,
   report: string,
+  signal?: AbortSignal,
+  entrySearchIncomplete = false,
 ): Promise<string> {
   let verdictSource = report;
   let body = report;
+  let repairFailure: string | undefined;
   if (repairNeeded(flowVerdict(report), 0)) {
-    const repairText = await repairReply(ctx, sessionID, startedAt, flowRepairPrompt());
-    if (repairText !== null) {
-      verdictSource = repairText;
-      body = composeFlowReport(report, repairText);
+    const repair = await repairReply(ctx, sessionID, startedAt, flowRepairPrompt(), signal);
+    if (repair.text !== null) {
+      verdictSource = repair.text;
+      body = composeFlowReport(report, repair.text);
+    } else {
+      repairFailure = repair.failure;
     }
   }
   const verdict = flowVerdict(verdictSource);
   const line = traceLine(verdict);
   const shaped = composeShapedReport(body);
-  return verdict === "undeclared" ? `${line}\n\n${shaped}\n\nThe trace cannot be counted as verified.` : `${line}\n\n${shaped}`;
+  const entryNote = entrySearchIncomplete
+    ? "\n\nEntry-point search incomplete: the flow grep failed partway; the candidate entry points supplied to the reviewer may not cover the repository."
+    : "";
+  const declared = verdict === "traced" ? `\n\n${declaredCompleteNote()}` : "";
+  const unverified = verdict === "undeclared" ? "\n\nThe trace cannot be counted as verified." : "";
+  const disclosed =
+    repairFailure === undefined
+      ? ""
+      : `\n\nThe formatting repair did not complete (${repairFailure}); the original report is kept above unchanged.`;
+  return `${line}\n\n${shaped}${entryNote}${declared}${unverified}${disclosed}`;
 }
 
 export const REVIEW_TOOL_DESCRIPTION =
@@ -220,43 +309,77 @@ export default Plugin.define({
           additionalProperties: false,
         },
         execute: async (input, context) => {
+          const signal: AbortSignal | undefined = context.signal;
           const flow = flowInput(input);
           let child: CreatedSession | undefined;
-          let inputs: readonly ReviewInput[] = [];
-          let coverage: string | undefined;
-          try {
+          let needsStop = false;
+          let poolOutcomes: readonly BatchRunOutcome[] = [];
+          const unconfirmedLines: string[] = [];
+          const runReview = async (): Promise<{ readonly content: string }> => {
+            let inputs: readonly ReviewInput[] = [];
+            let coverage: string | undefined;
+            const budget = preflightBudget();
+            if (signal?.aborted) return abortedReviewResult(CANCELLED_REVIEW_HEADLINE, inputs, coverage);
+            try {
             let prompt: string;
+            let entrySearchIncomplete = false;
+            let singleBatches: readonly ReviewBatch[] = [];
             let commentLines: readonly AddedComment[] = [];
             let tracedDefinitions: readonly TracedDefinition[] = [];
             let commands: ProjectCommandFacts = { commands: [], configFiles: [] };
             let commentRule = true;
             if (flow === undefined) {
-              inputs = (await selectChanges(ctx.location.directory)).inputs;
+              const selection = await selectChanges(ctx.location.directory, budget, signal);
+              inputs = selection.inputs;
+              const topLevel = selection.topLevel;
+              if (signal?.aborted) return abortedReviewResult(CANCELLED_REVIEW_HEADLINE, inputs, coverage);
               if (inputs.length === 0) {
-                return { content: "Nothing to review: there are no staged, unstaged, or untracked changes." };
+                return {
+                  content: withOmissions(
+                    "Nothing to review: there are no staged, unstaged, or untracked changes.",
+                    budget.omissions,
+                  ),
+                };
               }
-              commentRule = await commentRulePresent(ctx.location.directory);
-              commands = await projectCommandFacts(inputs, ctx.location.directory);
+              if (inputs.every((input) => input.excluded !== null)) {
+                return { content: withOmissions(allExcludedResult(inputs), budget.omissions) };
+              }
+              commentRule = await commentRulePresent(topLevel);
+              commands = await projectCommandFacts(inputs, topLevel);
               commentLines = inputs.flatMap((input) =>
                 input.patch === null ? [] : addedCommentLocations(input.path, input.patch),
               );
               const changedDefinitions = inputs.flatMap((input) =>
                 input.patch === null ? [] : changedDefinitionLocations(input.path, input.patch),
               );
-              tracedDefinitions = await definitionReferences(ctx.location.directory, changedDefinitions);
+              tracedDefinitions = await definitionReferences(topLevel, changedDefinitions, budget, signal);
+              if (signal?.aborted) return abortedReviewResult(CANCELLED_REVIEW_HEADLINE, inputs, coverage);
               const limit = batchCharLimit();
-              const plan = planBatches(inputs, tracedDefinitions, limit);
+              const plan = planBatches(inputs, tracedDefinitions, limit, budget);
               const sizeLimited = new Set<string>(plan.batches.flatMap((batch) => [...batch.omitted]));
               coverage = coverageLine(coverageCounts(inputs, limit, sizeLimited), plan.batches.length);
               const requested = batchesInput(input);
               if (needsBatchesQuestion(requested, plan.batches.length)) {
-                return batchesQuestionResult(coverage, plan.batches, batchConcurrency());
+                const questionCoverage = coverageLine(coverageCounts(inputs, limit, sizeLimited), plan.batches.length, {
+                  planned: plan.batches.length,
+                  attempted: 0,
+                  completed: 0,
+                  failed: 0,
+                  deferred: plan.batches.length,
+                  patchesSent: 0,
+                });
+                return batchesQuestionResult(
+                  withOmissions(questionCoverage, budget.omissions),
+                  plan.batches,
+                  batchConcurrency(),
+                );
               }
               const selectedCount = selectedBatchCount(requested, plan.batches.length);
               const plannedBatches = plan.batches.slice(0, selectedCount);
               const deferredBatches = plan.batches.slice(selectedCount);
               if (plan.batches.length === 1) {
                 prompt = reviewPrompt(inputs, commentLines, tracedDefinitions, commands, commentRule);
+                singleBatches = plan.batches;
               } else {
                 const caller = await ctx.session.get({ sessionID: context.sessionID });
                 const callerModel = childSessionModel(caller);
@@ -271,27 +394,40 @@ export default Plugin.define({
                   callerModel,
                   plannedBatches,
                   prompts,
+                  process.env,
+                  signal,
                 );
-                if (outcomes.every((outcome) => outcome === null)) {
-                  return abortedReviewResult(
-                    "Review failed: every batch timed out or returned no report.",
-                    inputs,
-                    coverage,
-                  );
+                poolOutcomes = outcomes;
+                if (outcomes.every((outcome) => outcome.report === null) && deferredBatches.length === 0) {
+                  const headline = signal?.aborted
+                    ? `Review cancelled: the caller aborted the request (${batchFailureSummary(outcomes)}).`
+                    : `Review failed: every batch failed (${batchFailureSummary(outcomes)}).`;
+                  return abortedReviewResult(headline, inputs, coverage);
                 }
-                const merged = mergeBatchResults([
-                  ...plannedBatches.map((batch, index) => ({
-                    name: batch.name,
-                    paths: batch.inputs.map((batchInput) => batchInput.path),
-                    report: outcomes[index] ?? null,
-                  })),
-                  ...deferredBatches.map((batch) => ({
-                    name: batch.name,
-                    paths: batch.inputs.map((batchInput) => batchInput.path),
-                    report: null,
-                    deferred: true,
-                  })),
-                ]);
+                const dispatch = batchDispatch(plan.batches.length, plannedBatches, outcomes, deferredBatches);
+                const merged = mergeBatchResults(
+                  [
+                    ...plannedBatches.map((batch, index) => {
+                      const outcome = outcomes[index];
+                      const batchOutcome = {
+                        name: batch.name,
+                        paths: batch.inputs.map((batchInput) => batchInput.path),
+                        report: outcome === undefined ? null : outcome.report,
+                      };
+                      if (outcome === undefined || outcome.failure === undefined) return batchOutcome;
+                      return outcome.failureDetail === undefined
+                        ? { ...batchOutcome, failure: outcome.failure }
+                        : { ...batchOutcome, failure: outcome.failure, failureDetail: outcome.failureDetail };
+                    }),
+                    ...deferredBatches.map((batch) => ({
+                      name: batch.name,
+                      paths: batch.inputs.map((batchInput) => batchInput.path),
+                      report: null,
+                      deferred: true,
+                    })),
+                  ],
+                  budget.omissions,
+                );
                 return {
                   content: composeDiffResult(
                     merged,
@@ -303,56 +439,94 @@ export default Plugin.define({
                     sizeLimited,
                     commands,
                     commentRule,
+                    dispatch,
                   ),
                 };
               }
             } else {
-              const candidates = await findFlowEntryPoints(ctx.location.directory, flow);
-              prompt = flowPrompt(flow, candidates);
+              if (signal?.aborted) return abortedReviewResult(CANCELLED_REVIEW_HEADLINE, inputs, coverage);
+              const entrySearch = await findFlowEntryPoints(ctx.location.directory, flow);
+              if (signal?.aborted) return abortedReviewResult(CANCELLED_REVIEW_HEADLINE, inputs, coverage);
+              entrySearchIncomplete = entrySearch.incomplete;
+              prompt = flowPrompt(flow, entrySearch.candidates, entrySearch.incomplete);
             }
             const caller = await ctx.session.get({ sessionID: context.sessionID });
             const callerModel = childSessionModel(caller);
-            const created = await ctx.session.create({
-              parentID: context.sessionID,
-              title: "local-reviewer",
-              model: callerModel,
-              permissions: [...READ_ONLY_PERMISSIONS],
-            });
-            child = created;
-            guarded.add(created.id);
-            const startedAt = Date.now();
-            const answer = async (text: string): Promise<string> => {
-              await ctx.session.prompt({ sessionID: created.id, text });
-              await ctx.session.wait({ sessionID: created.id });
-              return finalAssistantText(await ctx.session.context({ sessionID: created.id }));
-            };
-            const review = answer(prompt);
-            const timedOut = await Promise.race([
-              review.then(() => false),
-              delay(REVIEW_TIMEOUT_MS).then(() => true),
-            ]);
-            if (timedOut) {
-              review.catch(() => undefined);
-              await ctx.session.interrupt({ sessionID: created.id }).catch(() => undefined);
-              return abortedReviewResult(`Review timed out after ${REVIEW_TIMEOUT_MS} ms and was stopped.`, inputs, coverage);
+            const setup = await createBoundedChild(ctx, context.sessionID, callerModel, signal);
+            if (setup.kind === "cancelled") {
+              if (setup.child !== undefined) {
+                child = setup.child;
+                guarded.add(child.id);
+                needsStop = true;
+              }
+              return abortedReviewResult(CANCELLED_REVIEW_HEADLINE, inputs, coverage);
             }
-            const text = await review;
-            if (text === "") return emptyReviewResult();
+            if (setup.kind === "timeout") {
+              return abortedReviewResult(`Review failed: ${setupTimeoutDetail()}.`, inputs, coverage);
+            }
+            if (setup.kind === "error") {
+              return abortedReviewResult(`Review failed: ${setup.detail}`, inputs, coverage);
+            }
+            child = setup.child;
+            guarded.add(child.id);
+            const startedAt = Date.now();
+            const outcome = await boundedTurn(promptTurn(ctx.session, child.id, prompt), REVIEW_TIMEOUT_MS, delay, signal);
+            if (outcome.kind === "cancelled") {
+              needsStop = true;
+              return abortedReviewResult(CANCELLED_REVIEW_HEADLINE, inputs, coverage);
+            }
+            if (outcome.kind === "timeout") {
+              needsStop = true;
+              return abortedReviewResult(
+                `Review timed out after ${REVIEW_TIMEOUT_MS} ms and was stopped.`,
+                inputs,
+                coverage,
+              );
+            }
+            if (outcome.turn.kind === "failed") {
+              return abortedReviewResult(`Review failed: ${outcome.turn.status}.`, inputs, coverage);
+            }
+            if (outcome.turn.kind === "empty") return emptyReviewResult();
+            const text = outcome.turn.text;
             const reviewed = reviewedByLine(callerModel);
             if (flow !== undefined) {
-              return { content: `${await finishFlowReport(ctx, created.id, startedAt, text)}\n\n${reviewed}` };
+              return {
+                content: `${await finishFlowReport(ctx, child.id, startedAt, text, signal, entrySearchIncomplete)}\n\n${reviewed}`,
+              };
             }
             return {
-              content: composeDiffResult(text, commentLines, tracedDefinitions, inputs, reviewed, 1, undefined, commands, commentRule),
+              content: composeDiffResult(
+                withOmissions(text, budget.omissions),
+                commentLines,
+                tracedDefinitions,
+                inputs,
+                reviewed,
+                1,
+                undefined,
+                commands,
+                commentRule,
+                batchDispatch(1, singleBatches, [{ report: text }], []),
+              ),
             };
           } catch (error) {
-            return abortedReviewResult(`Review failed: ${errorMessage(error)}`, inputs, coverage);
-          } finally {
-            if (child !== undefined) {
-              guarded.delete(child.id);
-              await ctx.session.remove({ sessionID: child.id }).catch(() => undefined);
-            }
+            const headline = signal?.aborted
+              ? CANCELLED_REVIEW_HEADLINE
+              : `Review failed: ${errorMessage(error)}`;
+            return abortedReviewResult(headline, inputs, coverage);
           }
+          };
+          const result = await runReview();
+          if (child !== undefined) {
+            const cleanup = await stopAndRemove(ctx.session, child.id, needsStop || signal?.aborted === true);
+            if (mayReleaseProtection(cleanup)) guarded.delete(child.id);
+            if (!cleanup.removed) unconfirmedLines.push(unconfirmedRemovalLine(child.id, cleanup));
+          }
+          for (const outcome of poolOutcomes) {
+            if (outcome.unconfirmedRemoval !== undefined) unconfirmedLines.push(outcome.unconfirmedRemoval);
+          }
+          return unconfirmedLines.length === 0
+            ? result
+            : { content: `${result.content}\n\n${unconfirmedLines.join("\n\n")}` };
         },
       });
     });

@@ -47,13 +47,21 @@ export function addedCommentLocations(path: string, patch: string): readonly Add
   if (pattern === null) return [];
   const comments: AddedComment[] = [];
   let line = 0;
+  let inUnsupportedHunk = false;
   for (const raw of patch.split("\n")) {
-    if (raw.startsWith("+++") || raw.startsWith("@@") || raw.startsWith("\\")) {
+    if (raw.startsWith("@@@")) {
+      inUnsupportedHunk = true;
+      continue;
+    }
+    if (raw.startsWith("@@")) {
       const header = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(raw);
       const start = header?.[1];
       if (start !== undefined) line = Number.parseInt(start, 10);
+      inUnsupportedHunk = false;
       continue;
     }
+    if (inUnsupportedHunk) continue;
+    if (raw.startsWith("+++") || raw.startsWith("\\")) continue;
     if (raw.startsWith("+")) {
       const content = raw.slice(1).trim();
       if (line > 0 && pattern.test(content)) comments.push({ path, line, text: content });

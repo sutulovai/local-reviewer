@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -17,6 +18,31 @@ const GIT_ENV = {
   GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_CONFIG_NOSYSTEM: "1",
 };
+
+function indexBlob(checkout, file) {
+  return execFileSync("git", ["ls-files", "-s", "--", file], { cwd: checkout, env: GIT_ENV, encoding: "utf8" }).trim();
+}
+
+function workingBlob(checkout, file) {
+  return execFileSync("git", ["hash-object", "--", path.join(checkout, file)], {
+    cwd: checkout,
+    env: GIT_ENV,
+    encoding: "utf8",
+  }).trim();
+}
+
+const workingBytes = (checkout, file) => readFileSync(path.join(checkout, file));
+
+function byteState(checkout, file) {
+  return { bytes: workingBytes(checkout, file), blob: workingBlob(checkout, file), index: indexBlob(checkout, file) };
+}
+
+function assertBytesUnchanged(checkout, file, before) {
+  const after = byteState(checkout, file);
+  assert.deepEqual(after.bytes, before.bytes, `working bytes of ${file} changed`);
+  assert.equal(after.blob, before.blob, `working blob hash of ${file} changed`);
+  assert.equal(after.index, before.index, `index blob of ${file} changed`);
+}
 
 // EXTERNAL: opencode run takes the session directory from PWD, and a nested run inherits OPENCODE*/CMUX* vars that attach it to the parent session.
 function childEnv(cwd) {
@@ -140,11 +166,16 @@ async function batchedFixture() {
 }
 
 test(
-  "a live batched review keeps one numbering sequence and stays read-only",
+  "a live batched review keeps one numbering sequence and stays read-only (unverified live guarantee)",
   batchedOptions,
   async (t) => {
     const { root, checkout } = await batchedFixture();
     try {
+      const beforeBytes = {
+        alpha: byteState(checkout, "alpha.py"),
+        beta: byteState(checkout, "beta.py"),
+        gamma: byteState(checkout, "gamma.py"),
+      };
       const result = await run(
         t,
         [
@@ -218,6 +249,9 @@ test(
         "gamma.py",
         "opencode.json",
       ]);
+      assertBytesUnchanged(checkout, "alpha.py", beforeBytes.alpha);
+      assertBytesUnchanged(checkout, "beta.py", beforeBytes.beta);
+      assertBytesUnchanged(checkout, "gamma.py", beforeBytes.gamma);
       console.log(`batched review evidence: coverage=${coverage} findings=${numbers.length} offenders=${JSON.stringify(offenders)}`);
     } finally {
       await rm(root, { recursive: true, force: true });
@@ -226,11 +260,12 @@ test(
 );
 
 test(
-  "a live review stays read-only and reaches the caller",
+  "a live review stays read-only and reaches the caller (unverified live guarantee)",
   options,
   async (t) => {
     const { root, checkout } = await fixture();
     try {
+      const beforeBytes = byteState(checkout, "calc.py");
       const result = await run(
         t,
         [
@@ -324,6 +359,7 @@ test(
         "the tool result does not name the reviewing model",
       );
       assert.deepEqual((await readdir(checkout)).sort(), [".git", "NOTES.md", "app.py", "calc.py", "opencode.json"]);
+      assertBytesUnchanged(checkout, "calc.py", beforeBytes);
       assert.equal(
         execFileSync("git", ["status", "--porcelain"], { cwd: checkout, env: GIT_ENV, encoding: "utf8" }),
         " M calc.py\n?? NOTES.md\n?? opencode.json\n",

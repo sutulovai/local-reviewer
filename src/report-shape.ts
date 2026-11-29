@@ -311,11 +311,12 @@ export function unfixedIssuesBlock(issues: readonly ShapeIssue[]): string | null
   ].join("\n");
 }
 
-export function composeShapedReport(report: string): string {
-  const body = ensureNotVerifiedSection(report);
-  const issues = shapeIssues(body);
+export function composeShapedReport(body: string, reviewerReport: string = body): string {
+  const shaped = ensureNotVerifiedSection(body);
+  const checked = ensureNotVerifiedSection(reviewerReport);
+  const issues = shapeIssues(checked);
   const block = unfixedIssuesBlock(issues);
-  const summary = summaryLine(issues, numberedFindings(body).length);
-  return block === null ? `${summary}\n\n${body}` : `${summary}\n\n${block}\n\n${body}`;
+  const summary = summaryLine(issues, numberedFindings(checked).length);
+  return block === null ? `${summary}\n\n${shaped}` : `${summary}\n\n${block}\n\n${shaped}`;
 }
 

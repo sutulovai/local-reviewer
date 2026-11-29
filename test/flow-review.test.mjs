@@ -24,6 +24,21 @@ const {
 
 const { NOT_FINDINGS_HEADING_TEXT } = await import("../dist/report-shape.js");
 
+const { finishFlowReport } = await import("../dist/index.js");
+
+function flowHost(turn) {
+  return {
+    ctx: {
+      session: {
+        prompt: async () => {},
+        wait: async () => {},
+        context: turn,
+        interrupt: async () => {},
+      },
+    },
+  };
+}
+
 const GIT_ENV = {
   PATH: process.env.PATH,
   HOME: process.env.HOME,
@@ -125,9 +140,56 @@ test("unresolvedHandoffs stops the section at the next heading and reads plain h
   assert.deepEqual(unresolvedHandoffs(report), ["src/api.ts:40"]);
 });
 
-test("flowVerdict is traced when a handoff is verified and none is unresolved", () => {
+test("flowVerdict is undeclared when a handoff is verified but the unresolved section is missing", () => {
   const report = ["## Verified handoffs", "- src/queue.ts:12 -> src/worker.ts:30"].join("\n");
-  assert.equal(flowVerdict(report), "traced");
+  assert.equal(flowVerdict(report), "undeclared");
+});
+
+test("flowVerdict is partial when the unresolved section names a missing worker without a citation", () => {
+  const report = [
+    "## Verified handoffs",
+    "- src/api.ts:40 enqueues; src/queue.ts:12 persists",
+    "",
+    "## Unresolved handoffs",
+    "- queue to worker: the worker process was not found in the repository",
+  ].join("\n");
+  assert.equal(flowVerdict(report), "partial");
+});
+
+test("the composed flow result stays partial and names the missing worker without a citation", async () => {
+  const report = [
+    "## Verified handoffs",
+    "- src/api.ts:40 enqueues; src/queue.ts:12 persists",
+    "",
+    "## Unresolved handoffs",
+    "- queue to worker: the worker process was not found in the repository",
+  ].join("\n");
+  const result = await finishFlowReport(flowHost(() => []).ctx, "child-1", Date.now(), report);
+  assert.ok(result.includes("Trace: partial"), result);
+  assert.ok(result.includes("the worker process was not found in the repository"), result);
+});
+
+test("a handoff whose two sides cite one location does not count as verified on both sides", () => {
+  const report = [
+    "## Verified handoffs",
+    "- src/api.ts:40 -> src/api.ts:40",
+    "",
+    "## Unresolved handoffs",
+    "None.",
+  ].join("\n");
+  assert.equal(flowVerdict(report), "undeclared");
+});
+
+test("one supported handoff next to a one-sided handoff is not a complete trace", () => {
+  const report = [
+    "## Verified handoffs",
+    "- src/api.ts:40 -> src/queue.ts:12",
+    "- src/worker.ts:30 -> src/worker.ts:30",
+    "",
+    "## Unresolved handoffs",
+    "None.",
+  ].join("\n");
+  assert.equal(flowVerdict(report), "partial");
 });
 
 test("flowVerdict is partial when an unresolved handoff is listed", () => {
@@ -222,6 +284,101 @@ test("composeFlowReport keeps an empty section as its heading line", () => {
   assert.equal(flowVerdict("## Unresolved handoffs\nNone."), "undeclared");
 });
 
+test("a repair that adds only verified handoffs does not silently close the gaps", async () => {
+  const original = "Findings:\n1. src/x.ts:9 swallows the result";
+  const host = flowHost(() => [
+    { type: "assistant", content: [{ type: "text", text: "## Verified handoffs\n- src/queue.ts:12 -> src/worker.ts:30" }] },
+  ]);
+  const result = await finishFlowReport(host.ctx, "child-1", Date.now(), original);
+  assert.ok(!result.includes("Trace: complete"), result);
+  assert.ok(result.includes("did not declare its handoffs"), result);
+  assert.ok(result.includes("The trace cannot be counted as verified."), result);
+  assert.ok(result.includes("src/queue.ts:12 -> src/worker.ts:30"), result);
+});
+
+test("a repair that adds no verified handoffs keeps the result not verified with the gaps listed", async () => {
+  const original = "Findings:\n1. src/x.ts:9 swallows the result";
+  const host = flowHost(() => [
+    {
+      type: "assistant",
+      content: [
+        {
+          type: "text",
+          text: "## Unresolved handoffs\n- src/api.ts:40 -> consumer unknown: searched src/consumers/**, found nothing",
+        },
+      ],
+    },
+  ]);
+  const result = await finishFlowReport(host.ctx, "child-1", Date.now(), original);
+  assert.ok(!result.includes("Trace: complete"), result);
+  assert.ok(result.includes("Trace: partial"), result);
+  assert.ok(result.includes("consumer unknown"), result);
+});
+
+test("an explicit empty unresolved section with supported two-sided handoffs is reviewer-declared complete", async () => {
+  const report = [
+    "## Verified handoffs",
+    "- src/api.ts:40 -> src/queue.ts:12",
+    "- src/queue.ts:12 -> src/worker.ts:30",
+    "",
+    "## Unresolved handoffs",
+    "None.",
+  ].join("\n");
+  assert.equal(flowVerdict(report), "traced");
+  const result = await finishFlowReport(flowHost(() => []).ctx, "child-1", Date.now(), report);
+  assert.ok(result.includes("Trace: complete"), result);
+  assert.ok(result.includes("The reviewer declared this trace complete"), result);
+});
+
+test("flowPrompt states an incomplete entry-point search instead of a bare empty list", () => {
+  const failed = flowPrompt("persist the job flow", [], true);
+  assert.ok(failed.includes("entry-point search failed"), failed);
+  const partial = flowPrompt("persist the job flow", ["src/jobs.py:1"], true);
+  assert.ok(partial.includes("entry-point search failed"), partial);
+  const complete = flowPrompt("persist the job flow", [], false);
+  assert.ok(!complete.includes("entry-point search failed"), complete);
+});
+
+test("the composed flow result states an incomplete entry-point search", async () => {
+  const result = await finishFlowReport(
+    flowHost(() => []).ctx,
+    "child-1",
+    Date.now(),
+    "Report without handoff sections.",
+    undefined,
+    true,
+  );
+  assert.ok(result.includes("Entry-point search incomplete"), result);
+});
+
+test("a flow grep that fails partway marks the entry-point search incomplete", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "local-reviewer-flow-fail-"));
+  try {
+    const git = (...args) => execFileSync("git", args, { cwd: root, env: GIT_ENV, encoding: "utf8" });
+    git("init", "--template=", "-q", "-b", "main");
+    const filler = "x".repeat(70 * 1024 * 1024);
+    await writeFile(path.join(root, "big.dat"), `${filler} add_marker end\n`);
+    git("add", "--", ".");
+    const search = await findFlowEntryPoints(root, "marker");
+    assert.equal(search.incomplete, true, JSON.stringify(search));
+    assert.deepEqual(search.candidates, []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a failed flow grep outside a repository marks the search incomplete instead of throwing", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "local-reviewer-flow-norepo-"));
+  try {
+    await writeFile(path.join(root, "app.py"), "def persist_job(job_id):\n    return job_id\n");
+    const search = await findFlowEntryPoints(root, "persist the job flow");
+    assert.equal(search.incomplete, true, JSON.stringify(search));
+    assert.deepEqual(search.candidates, []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("flowWords keeps only words of four letters or more, five at most, in request order", () => {
   assert.deepEqual(flowWords("Trace the saved document export flow"), ["Trace", "saved", "document", "export", "flow"]);
   assert.deepEqual(flowWords("add it up now, then fix login"), ["then", "login"]);
@@ -249,6 +406,54 @@ test("flowEntryPoints returns nothing when the request has no searchable word", 
   assert.deepEqual(flowEntryPoints("go do it", "src/a.py:1:x"), []);
 });
 
+test("source entry points outrank prose hits for the candidate slots", () => {
+  const output = [
+    ...Array.from({ length: 31 }, (_, index) => `README.md:${index + 1}:persist note`),
+    "src/main.py:7:def persist_note():",
+  ].join("\n");
+  const found = flowEntryPoints("trace the persist flow", output);
+  assert.equal(found.length, MAX_FLOW_ENTRY_POINTS);
+  assert.deepEqual(found[0], "src/main.py:7");
+  assert.ok(found.slice(1).every((entry) => entry.startsWith("README.md:")), JSON.stringify(found));
+});
+
+test("a prose-heavy README does not displace the source entry point in a real repository", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "local-reviewer-flow-prose-"));
+  try {
+    const checkout = path.join(root, "checkout");
+    await mkdir(path.join(checkout, "src"), { recursive: true });
+    await writeFile(path.join(checkout, "src", "jobs.py"), "def persist_job(job_id):\n    return job_id\n");
+    const readmeLines = Array.from({ length: 31 }, (_, index) => `We persist documents, step ${index}.`);
+    await writeFile(path.join(checkout, "README.md"), `${readmeLines.join("\n")}\n`);
+    const git = (...args) => execFileSync("git", args, { cwd: checkout, env: GIT_ENV, encoding: "utf8" });
+    git("init", "--template=", "-q", "-b", "main");
+    git("add", "--", ".");
+    const { candidates } = await findFlowEntryPoints(checkout, "persist the document flow");
+    assert.ok(candidates.includes("src/jobs.py:1"), JSON.stringify(candidates));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a prose-only repository still yields prose candidates and no source entry points", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "local-reviewer-flow-proseonly-"));
+  try {
+    const checkout = path.join(root, "checkout");
+    await mkdir(checkout, { recursive: true });
+    const readmeLines = Array.from({ length: 31 }, (_, index) => `We persist documents, step ${index}.`);
+    await writeFile(path.join(checkout, "README.md"), `${readmeLines.join("\n")}\n`);
+    const git = (...args) => execFileSync("git", args, { cwd: checkout, env: GIT_ENV, encoding: "utf8" });
+    git("init", "--template=", "-q", "-b", "main");
+    git("add", "--", ".");
+    const { candidates } = await findFlowEntryPoints(checkout, "persist the document flow");
+    assert.ok(candidates.length > 0, JSON.stringify(candidates));
+    assert.ok(candidates.length <= MAX_FLOW_ENTRY_POINTS);
+    assert.ok(candidates.every((entry) => entry.startsWith("README.md:")), JSON.stringify(candidates));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("findFlowEntryPoints searches a real repository without leaving it", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "local-reviewer-flow-"));
   try {
@@ -261,11 +466,14 @@ test("findFlowEntryPoints searches a real repository without leaving it", async 
     const git = (...args) => execFileSync("git", args, { cwd: checkout, env: GIT_ENV, encoding: "utf8" });
     git("init", "--template=", "-q", "-b", "main");
     git("add", "--", ".");
-    const found = await findFlowEntryPoints(checkout, "trace the persist job flow");
-    assert.ok(found.includes("src/queue.py:3"), `missing caller src/queue.py:3 in ${JSON.stringify(found)}`);
-    assert.ok(found.includes("src/jobs.py:1"), `missing definition src/jobs.py:1 in ${JSON.stringify(found)}`);
-    assert.ok(!found.some((entry) => entry.startsWith("node_modules/")));
-    assert.deepEqual(await findFlowEntryPoints(checkout, "zzzqqx yyywwv"), []);
+    const { candidates, incomplete } = await findFlowEntryPoints(checkout, "trace the persist job flow");
+    assert.equal(incomplete, false, JSON.stringify(candidates));
+    assert.ok(candidates.includes("src/queue.py:3"), `missing caller src/queue.py:3 in ${JSON.stringify(candidates)}`);
+    assert.ok(candidates.includes("src/jobs.py:1"), `missing definition src/jobs.py:1 in ${JSON.stringify(candidates)}`);
+    assert.ok(!candidates.some((entry) => entry.startsWith("node_modules/")));
+    const absent = await findFlowEntryPoints(checkout, "zzzqqx yyywwv");
+    assert.deepEqual(absent.candidates, []);
+    assert.equal(absent.incomplete, false);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

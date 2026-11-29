@@ -2,6 +2,20 @@ import type { ReviewInput } from "./review-selection.js";
 
 export const REVIEW_TIMEOUT_MS = 600_000;
 
+export const CREATE_TIMEOUT_MS = 30_000;
+
+export const INTERRUPT_TIMEOUT_MS = 10_000;
+
+export const REMOVE_TIMEOUT_MS = 10_000;
+
+export const LATE_CREATE_WAIT_MS = 30_000;
+
+export const CLEANUP_RECOVERY_ATTEMPTS = 3;
+
+export const CANCELLED_REVIEW_HEADLINE = "Review cancelled: the caller aborted the request.";
+
+export const ABORT_DETAIL = "the caller aborted the review";
+
 export const REVIEW_FAILURE_ADVICE =
   "Do not review or trace the changes yourself; report this failure to the user instead.";
 

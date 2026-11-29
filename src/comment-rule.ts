@@ -1,5 +1,4 @@
-import fs from "node:fs/promises";
-import path from "node:path";
+import { boundedCheckoutRead, MAX_CONTENT_BYTES } from "./review-selection.js";
 
 export const COMMENT_RULE_FILES = ["AGENTS.md", "CLAUDE.md", "GEMINI.md"];
 
@@ -19,8 +18,8 @@ export function requiresCommentReason(text: string): boolean {
 
 export async function commentRulePresent(directory: string): Promise<boolean> {
   for (const name of COMMENT_RULE_FILES) {
-    const content = await fs.readFile(path.join(directory, name), "utf8").catch(() => null);
-    if (content !== null && requiresCommentReason(content)) return true;
+    const result = await boundedCheckoutRead(directory, name, MAX_CONTENT_BYTES);
+    if (result.kind === "content" && requiresCommentReason(result.content)) return true;
   }
   return false;
 }
