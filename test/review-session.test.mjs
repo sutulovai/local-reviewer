@@ -3,7 +3,13 @@ import { test } from "node:test";
 
 const { childSessionModel, reviewedByLine } = await import("../dist/review-session.js");
 const { boundedTurn, failedTurn, promptTurn, terminalTurn } = await import("../dist/review-session.js");
-const { REVIEW_TIMEOUT_MS } = await import("../dist/review-limits.js");
+const {
+  stopAndRemove,
+  boundedInterrupt,
+  mayReleaseProtection,
+  unconfirmedRemovalLine,
+} = await import("../dist/review-session.js");
+const { REVIEW_TIMEOUT_MS, CLEANUP_RECOVERY_ATTEMPTS } = await import("../dist/review-limits.js");
 const { finishFlowReport } = await import("../dist/index.js");
 
 test("a session with a model yields that model reference for the child", () => {
@@ -188,16 +194,16 @@ function repairHost(turn) {
 test("a rejected repair turn keeps the original report and discloses the failure", async () => {
   const host = repairHost(() => Promise.reject(new Error("provider down")));
   const result = await finishFlowReport(host.ctx, "child-1", Date.now(), ORIGINAL_REPORT);
-  assert.ok(result.includes(ORIGINAL_REPORT));
-  assert.match(result, /The formatting repair did not complete/);
-  assert.match(result, /provider down/);
+  assert.ok(result.content.includes(ORIGINAL_REPORT));
+  assert.match(result.content, /The formatting repair did not complete/);
+  assert.match(result.content, /provider down/);
 });
 
 test("an empty repair reply keeps the original report and is disclosed as empty", async () => {
   const host = repairHost(() => [{ type: "assistant", content: [{ type: "text", text: "" }], finish: "stop" }]);
   const result = await finishFlowReport(host.ctx, "child-1", Date.now(), ORIGINAL_REPORT);
-  assert.ok(result.includes(ORIGINAL_REPORT));
-  assert.match(result, /the repair reply was empty/);
+  assert.ok(result.content.includes(ORIGINAL_REPORT));
+  assert.match(result.content, /the repair reply was empty/);
 });
 
 test("a failed terminal repair response keeps the original report and names the terminal status", async () => {
@@ -206,16 +212,16 @@ test("a failed terminal repair response keeps the original report and names the 
     { type: "assistant", content: [{ type: "text", text: "" }], finish: "error" },
   ]);
   const result = await finishFlowReport(host.ctx, "child-1", Date.now(), ORIGINAL_REPORT);
-  assert.ok(result.includes(ORIGINAL_REPORT));
-  assert.match(result, /finish=error/);
+  assert.ok(result.content.includes(ORIGINAL_REPORT));
+  assert.match(result.content, /finish=error/);
 });
 
 test("a repair that exceeds the remaining window keeps the original report and names the timeout", async () => {
   const host = repairHost(() => new Promise(() => {}));
   const startedAt = Date.now() - (REVIEW_TIMEOUT_MS - 20);
   const result = await finishFlowReport(host.ctx, "child-1", startedAt, ORIGINAL_REPORT);
-  assert.ok(result.includes(ORIGINAL_REPORT));
-  assert.match(result, /the repair timed out/);
+  assert.ok(result.content.includes(ORIGINAL_REPORT));
+  assert.match(result.content, /the repair timed out/);
   assert.equal(host.calls.length, 2);
   assert.equal(host.calls[0][0], "prompt");
   assert.equal(host.calls[1][0], "interrupt");
@@ -226,8 +232,8 @@ test("a successful repair still merges the declared handoffs into the report", a
     { type: "assistant", content: [{ type: "text", text: "## Verified handoffs\n- a.ts:1 connects to b.ts:2" }] },
   ]);
   const result = await finishFlowReport(host.ctx, "child-1", Date.now(), ORIGINAL_REPORT);
-  assert.ok(result.includes("## Verified handoffs"));
-  assert.ok(!result.includes("The formatting repair did not complete"));
+  assert.ok(result.content.includes("## Verified handoffs"));
+  assert.ok(!result.content.includes("The formatting repair did not complete"));
 });
 
 test("an aborted signal cancels the bounded turn as its own kind", async () => {
@@ -250,7 +256,120 @@ test("a cancelled repair keeps the original report and discloses the cancellatio
   const host = repairHost(() => new Promise(() => {}));
   const result = await withDeadline(finishFlowReport(host.ctx, "child-1", Date.now(), ORIGINAL_REPORT, controller.signal));
   assert.notEqual(result, "deadline");
-  assert.ok(result.includes(ORIGINAL_REPORT));
-  assert.match(result, /the repair was cancelled/);
-  assert.match(result, /aborted/);
+  assert.ok(result.content.includes(ORIGINAL_REPORT));
+  assert.match(result.content, /the repair was cancelled/);
+  assert.match(result.content, /aborted/);
+  assert.equal(result.childMayRun, true);
+});
+
+const instantSleep = () => Promise.resolve();
+
+const rejectingControls = {
+  interrupt: async () => {
+    throw new Error("interrupt refused");
+  },
+  remove: async () => {
+    throw new Error("remove refused");
+  },
+};
+
+test("rejected interrupt and removal controls are unconfirmed cleanup, never success", async () => {
+  const cleanup = await stopAndRemove(rejectingControls, "child-1", true, instantSleep);
+  assert.deepEqual(cleanup, {
+    quiescent: false,
+    removed: false,
+    attempts: CLEANUP_RECOVERY_ATTEMPTS + 1,
+  });
+  assert.equal(mayReleaseProtection(cleanup), true);
+  assert.match(unconfirmedRemovalLine("child-1", cleanup), /not confirmed interrupted and may still be running/);
+});
+
+test("nonsettling interrupt and removal controls exhaust the bounded attempts under a fake clock", async () => {
+  const pending = {
+    interrupt: () => new Promise(() => {}),
+    remove: () => new Promise(() => {}),
+  };
+  const cleanup = await stopAndRemove(pending, "child-1", true, instantSleep);
+  assert.deepEqual(cleanup, {
+    quiescent: false,
+    removed: false,
+    attempts: CLEANUP_RECOVERY_ATTEMPTS + 1,
+  });
+  assert.equal(mayReleaseProtection(cleanup), true);
+});
+
+test("settled controls confirm cleanup on the first attempt", async () => {
+  const calls = [];
+  const controls = {
+    interrupt: async () => {
+      calls.push("interrupt");
+    },
+    remove: async () => {
+      calls.push("remove");
+    },
+  };
+  const cleanup = await stopAndRemove(controls, "child-1", true, instantSleep);
+  assert.deepEqual(cleanup, { quiescent: true, removed: true, attempts: 1 });
+  assert.deepEqual(calls, ["interrupt", "remove"]);
+});
+
+test("an idle child that needs no stop skips the interrupt and stays quiescent", async () => {
+  const calls = [];
+  const controls = {
+    interrupt: async () => {
+      calls.push("interrupt");
+    },
+    remove: async () => {
+      calls.push("remove");
+    },
+  };
+  const cleanup = await stopAndRemove(controls, "child-1", false, instantSleep);
+  assert.deepEqual(cleanup, { quiescent: true, removed: true, attempts: 1 });
+  assert.deepEqual(calls, ["remove"]);
+});
+
+test("a rejected interrupt alone is unconfirmed quiescence under a fake clock", async () => {
+  const outcome = await boundedInterrupt(rejectingControls, "child-1", instantSleep);
+  assert.equal(outcome, false);
+});
+
+test("a repair timeout bounds its interrupt and reports the child may still run", async () => {
+  const calls = [];
+  const host = {
+    ctx: {
+      session: {
+        prompt: async () => {
+          calls.push("prompt");
+        },
+        wait: async () => {
+          calls.push("wait");
+        },
+        context: () => new Promise(() => {}),
+        interrupt: () => new Promise(() => {}),
+      },
+    },
+  };
+  const result = await withDeadline(
+    finishFlowReport(host.ctx, "child-1", Date.now(), ORIGINAL_REPORT, undefined, false, instantSleep),
+  );
+  assert.notEqual(result, "deadline");
+  assert.ok(result.content.includes(ORIGINAL_REPORT));
+  assert.match(result.content, /the repair timed out/);
+  assert.equal(result.childMayRun, true);
+});
+
+test("a repair timeout whose interrupt settles does not claim the child may run", async () => {
+  const host = {
+    ctx: {
+      session: {
+        prompt: async () => {},
+        wait: async () => {},
+        context: () => new Promise(() => {}),
+        interrupt: async () => {},
+      },
+    },
+  };
+  const result = await finishFlowReport(host.ctx, "child-1", Date.now(), ORIGINAL_REPORT, undefined, false, instantSleep);
+  assert.match(result.content, /the repair timed out/);
+  assert.equal(result.childMayRun, false);
 });

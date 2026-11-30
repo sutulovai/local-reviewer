@@ -260,3 +260,44 @@ test("the prompts tie staged patch coordinates to the index side", () => {
     assert.ok(prompt.includes("[staged: index against HEAD]"));
   }
 });
+
+test("reviewPrompt omits the patches named by the plan's omission set and directs the reviewer to the file", () => {
+  const big = { path: "big.ts", status: "unstaged", patch: "+".repeat(60_000), content: null, excluded: null };
+  const prompt = reviewPrompt([big, input("small.ts")], [], [], undefined, true, new Set([big.path]));
+  assert.ok(prompt.includes("- big.ts: patch omitted (total diff size limit); read the file with the read tool"), prompt);
+  assert.ok(!prompt.includes("+".repeat(60_000)), prompt);
+  assert.ok(prompt.includes("- small.ts (unstaged)"), prompt);
+});
+
+test("reviewPrompt keeps every patch when no omission set is given", () => {
+  const big = { path: "big.ts", status: "unstaged", patch: "+".repeat(60_000), content: null, excluded: null };
+  const prompt = reviewPrompt([big], [], []);
+  assert.ok(prompt.includes("+".repeat(60_000)), prompt);
+});
+
+test("an untracked input without a patch instructs the reviewer to read it or disclose it unread", () => {
+  const untracked = { path: "new.ts", status: "untracked", patch: null, content: null, excluded: null };
+  const prompt = reviewPrompt([untracked], [], []);
+  assert.ok(prompt.includes("- new.ts (untracked)"), prompt);
+  assert.ok(prompt.includes("the file is untracked, so it has no patch"), prompt);
+  assert.match(prompt, /read the file with the read tool/);
+  assert.match(prompt, /Not verified/);
+});
+
+test("a batch prompt carries the same untracked read-or-disclose instruction", () => {
+  const untracked = { path: "new.ts", status: "untracked", patch: null, content: null, excluded: null };
+  const prompt = batchReviewPrompt({ name: "src", inputs: [untracked], context: [], omitted: new Set() }, 1, 1, [], [], []);
+  assert.ok(prompt.includes("the file is untracked, so it has no patch"), prompt);
+  assert.match(prompt, /read the file with the read tool/);
+});
+
+test("both prompts mandate the exact affirmative no-findings line as the completion contract", () => {
+  const prompts = [
+    reviewPrompt([input("src/a.ts")], [], []),
+    batchReviewPrompt({ name: "src", inputs: [input("src/a.ts")], context: [], omitted: new Set() }, 1, 1, [], [], []),
+  ];
+  for (const prompt of prompts) {
+    assert.ok(prompt.includes('- If you find no defects, make the line "No defects found." one of the report\'s lines'), prompt);
+    assert.ok(prompt.includes("is not a usable review result"), prompt);
+  }
+});

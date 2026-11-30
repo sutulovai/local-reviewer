@@ -36,9 +36,12 @@ export function batchCharLimit(env: Partial<Record<string, string>> = process.en
   );
 }
 
+export const NO_FINDINGS_LINE = "No defects found.";
+
 const REPORT_RULES = [
   "Report:",
   "- Open with a one-line verdict.",
+  `- If you find no defects, make the line "${NO_FINDINGS_LINE}" one of the report's lines (as the opening verdict or on its own line), backed by the Not verified section. A report that numbers no findings and does not carry that exact line is not a usable review result.`,
   "- Number every finding in one sequence from 1 across the whole review, without restarting between groups of work.",
   "- Each finding with path, line, trigger (the condition that fires the defect), expected behavior, and actual behavior, stated in one or two sentences.",
   `- A finding states behavior that is wrong for a concrete caller or input: name the caller or input and the wrong outcome it receives. A command the project defines (build, lint, test, migration) that fails after the change is also a finding: name the command and the file that makes it fail. A statement of correct behavior, a hardening idea with no current wrong outcome, or a style remark is not a finding: put it under a "## ${NOT_FINDINGS_HEADING_TEXT}" heading and never number it.`,
@@ -154,7 +157,14 @@ function inputBlock(input: ReviewInput, omitted: boolean): string[] {
     return [`- ${input.path}: patch omitted (total diff size limit); read the file with the read tool`, ""];
   }
   const lines = [`- ${input.path} (${input.status})`];
-  if (input.patch !== null) lines.push("", "```diff", input.patch.trimEnd(), "```", "");
+  if (input.patch !== null) {
+    lines.push("", "```diff", input.patch.trimEnd(), "```", "");
+  } else if (input.status === "untracked") {
+    lines.push(
+      ": the file is untracked, so it has no patch; read the file with the read tool, and if you do not read it, say so under the Not verified heading",
+      "",
+    );
+  }
   return lines;
 }
 
@@ -164,8 +174,8 @@ export function reviewPrompt(
   definitions: readonly TracedDefinition[],
   commands: ProjectCommandFacts = COMMAND_FACTS_EMPTY,
   commentRule = true,
+  omitted: ReadonlySet<string> = new Set(),
 ): string {
-  const omitted = patchesOverBudget(inputs, MAX_TOTAL_PATCH_CHARS);
   const reviewed = inputs.filter((input): input is ReviewInput & { excluded: null } => input.excluded === null);
   const excluded = inputs.filter((input): input is ReviewInput & { excluded: string } => input.excluded !== null);
   const lines = [

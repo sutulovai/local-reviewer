@@ -323,3 +323,101 @@ test("a flow review through the registered tool delivers the trace from the rest
     await rm(root, { recursive: true, force: true });
   }
 });
+
+async function twoFileFixture() {
+  const root = await mkdtemp(path.join(tmpdir(), "local-reviewer-hooks-"));
+  const checkout = path.join(root, "checkout");
+  await mkdir(checkout);
+  const git = (...args) => execFileSync("git", args, { cwd: checkout, env: GIT_ENV, encoding: "utf8" });
+  git("init", "--template=", "-q", "-b", "main");
+  await writeFile(path.join(checkout, "alpha.py"), "def value_alpha():\n    return 0\n");
+  await writeFile(path.join(checkout, "beta.py"), "def value_beta():\n    return 0\n");
+  git("add", "--", "alpha.py", "beta.py");
+  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "-m", "Add files");
+  await writeFile(path.join(checkout, "alpha.py"), "def value_alpha():\n    return 1\n");
+  await writeFile(path.join(checkout, "beta.py"), "def value_beta():\n    return 2\n");
+  return { root, checkout };
+}
+
+const USABLE_FINDING =
+  "1. beta.py:2 the guard runs after the write, so the first caller persists a stale row\n\n## Not verified\n- Nothing was executed.";
+
+async function runTwoBatchReview(checkout, reports) {
+  const previous = { limit: process.env.LOCAL_REVIEWER_BATCH_LIMIT, concurrency: process.env.LOCAL_REVIEWER_BATCH_CONCURRENCY };
+  process.env.LOCAL_REVIEWER_BATCH_LIMIT = "50";
+  process.env.LOCAL_REVIEWER_BATCH_CONCURRENCY = "1";
+  try {
+    const host = hostDouble(checkout, reports);
+    const { reviewTool } = await setupPlugin(host.ctx);
+    const review = reviewTool.execute({}, { sessionID: "caller-1", signal: new AbortController().signal });
+    const resolved = new Set();
+    for (let settled = 0; settled < reports.length; settled += 1) {
+      const childId = await waitFor(
+        () =>
+          [...host.children.values()].find(
+            (child) => child.started && !resolved.has(child.id) && child.interrupted === 0 && child.removed === 0,
+          )?.id,
+      );
+      resolved.add(childId);
+      host.resolveChild(childId);
+    }
+    return await review;
+  } finally {
+    if (previous.limit === undefined) delete process.env.LOCAL_REVIEWER_BATCH_LIMIT;
+    else process.env.LOCAL_REVIEWER_BATCH_LIMIT = previous.limit;
+    if (previous.concurrency === undefined) delete process.env.LOCAL_REVIEWER_BATCH_CONCURRENCY;
+    else process.env.LOCAL_REVIEWER_BATCH_CONCURRENCY = previous.concurrency;
+  }
+}
+
+test("a mixed batch run keeps the usable findings and discloses the unusable batch in the merged tool result", async () => {
+  const { root, checkout } = await twoFileFixture();
+  try {
+    const result = await runTwoBatchReview(checkout, ["Unable to read the workspace files.", USABLE_FINDING]);
+    assert.ok(result.content.includes("beta.py:2"), result.content);
+    assert.ok(result.content.includes("Unable to read the workspace files."), result.content);
+    assert.ok(result.content.includes("returned no usable report"), result.content);
+    assert.ok(!/found no defects/.test(result.content), result.content);
+    assert.match(result.content, /Coverage: 2 changed paths/);
+    assert.match(result.content, /2 batches planned, 2 attempted, 1 completed, 1 failed, 0 deferred/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("an all-unusable batch run discloses preserved replies with dispatch counts and never a clean bill", async () => {
+  const { root, checkout } = await twoFileFixture();
+  try {
+    const result = await runTwoBatchReview(checkout, [
+      "Unable to read the workspace files.",
+      "I could not access the repository.",
+    ]);
+    assert.ok(!/found no defects/.test(result.content), result.content);
+    assert.ok(!/found no findings/.test(result.content), result.content);
+    assert.ok(result.content.includes("Unable to read the workspace files."), result.content);
+    assert.ok(result.content.includes("I could not access the repository."), result.content);
+    assert.match(result.content, /2 batches planned, 2 attempted, 0 completed, 2 failed, 0 deferred/);
+    assert.match(result.content, /not a usable report/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a single-batch refusal is not returned as a clean review result", async () => {
+  const { root, checkout } = await diffFixture();
+  try {
+    const host = hostDouble(checkout, ["Unable to read the workspace files."]);
+    const { reviewTool } = await setupPlugin(host.ctx);
+    const review = reviewTool.execute({}, { sessionID: "caller-1", signal: new AbortController().signal });
+    const childId = await waitFor(() => [...host.children.values()].find((child) => child.started)?.id);
+    host.resolveChild(childId);
+    const result = await review;
+    assert.match(result.content, /no usable report/);
+    assert.match(result.content, /Unable to read the workspace files\./);
+    assert.match(result.content, /Inputs the review was going to cover:/);
+    assert.ok(!/Review: 0 findings/.test(result.content), result.content);
+    assert.ok(!/found no defects/.test(result.content), result.content);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

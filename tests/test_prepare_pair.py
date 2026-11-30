@@ -1,4 +1,5 @@
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -130,6 +131,113 @@ class PairAdmissionTests(unittest.TestCase):
             self.assertIn("case 32", result.stderr)
             self.assertIn("reclassifies or repairs", result.stderr)
             self.assertFalse(destination.exists())
+
+
+    def test_pair_rejects_clean_named_file_holding_the_answer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            case = build_case(root, "42-fixture-case", 41, 42)
+            (case / "notes.md").write_text(
+                "Ground truth: the faulty arm must fail because value is 41, not 42.\n"
+            )
+            destination = root / "pair"
+            result = run_pair(case, destination, "--oracle", oracle_template(case))
+            self.assertNotEqual(result.returncode, 0)
+            record = json.loads((destination / "admission.json").read_text())
+            self.assertEqual(record["outcome"], "rejected")
+            self.assertEqual(record["reason"], "ground truth leaked into the reviewer-visible inventory")
+            for revision in ("faulty", "fixed"):
+                self.assertTrue(
+                    any("notes.md" in leak and "ground truth" in leak for leak in record["arms"][revision]["leaks"]),
+                    record["arms"][revision]["leaks"],
+                )
+
+    def test_pair_rejects_the_case_failure_marker_in_a_clean_named_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            case = build_case(root, "42-fixture-case", 41, 42)
+            (case / "hints.md").write_text("The run prints expected=42 actual=41 on the broken arm.\n")
+            destination = root / "pair"
+            without_marker = run_pair(case, destination, "--oracle", oracle_template(case))
+            self.assertEqual(without_marker.returncode, 0, without_marker.stdout + without_marker.stderr)
+            shutil.rmtree(destination)
+            with_marker = run_pair(
+                case, destination, "--oracle", oracle_template(case), "--oracle-marker", "expected=42"
+            )
+            self.assertNotEqual(with_marker.returncode, 0)
+            record = json.loads((destination / "admission.json").read_text())
+            self.assertTrue(any("hints.md" in leak for leak in record["arms"]["faulty"]["leaks"]))
+            self.assertIn("answerScan", record)
+            self.assertIn("paraphrased", record["answerScan"]["limit"])
+
+    def test_pair_admits_ordinary_prose_and_code_without_answer_markers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            case = build_case(root, "42-fixture-case", 41, 42)
+            (case / "guide.md").write_text(
+                "Run the test suite with make check. The module caches per user; see the docs for details.\n"
+            )
+            (case / "sample.py").write_text("best_answer = compute()\nprint(best_answer)\n")
+            destination = root / "pair"
+            result = run_pair(case, destination, "--oracle", oracle_template(case))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            record = json.loads((destination / "admission.json").read_text())
+            for revision in ("faulty", "fixed"):
+                self.assertEqual(record["arms"][revision]["leaks"], [])
+
+    def test_leak_check_flags_answer_content_in_a_clean_named_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            case = build_case(root, "42-fixture-case", 41, 42, extra_faulty="notes.md")
+            (case / "faulty" / "notes.md").write_text("The reviewer should find the seeded bug at core.py.\n")
+            destination = root / "pair"
+            result = run_pair(case, destination, "--oracle", oracle_template(case))
+            self.assertNotEqual(result.returncode, 0)
+            record = json.loads((destination / "admission.json").read_text())
+            self.assertTrue(
+                any("notes.md" in leak for leak in record["arms"]["faulty"]["leaks"]),
+                record["arms"]["faulty"]["leaks"],
+            )
+            check = subprocess.run(
+                [sys.executable, "-B", str(PREPARE), "leak-check", str(destination / "faulty")],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(check.returncode, 0)
+            self.assertIn("notes.md", check.stdout)
+            self.assertIn("the reviewer should find", check.stdout)
+
+
+    def test_leak_check_failure_marker_flag_flags_marker_content(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            case = build_case(root, "42-fixture-case", 41, 42)
+            destination = root / "pair"
+            result = run_pair(case, destination, "--oracle", oracle_template(case), "--oracle-marker", "expected=42")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            shutil.rmtree(destination)
+            (case / "faulty" / "hint.md").write_text("The oracle prints expected=42 on the broken arm.\n")
+            clean = subprocess.run(
+                [sys.executable, "-B", str(PREPARE), "leak-check", str(case / "faulty")],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+            flagged = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(PREPARE),
+                    "leak-check",
+                    str(case / "faulty"),
+                    "--failure-marker",
+                    "expected=42",
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(flagged.returncode, 0)
+            self.assertIn("hint.md", flagged.stdout)
 
 
 if __name__ == "__main__":

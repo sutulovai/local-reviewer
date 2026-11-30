@@ -159,8 +159,11 @@ export async function boundedInterrupt(
   sessionID: string,
   sleep: (milliseconds: number) => Promise<unknown> = delay,
 ): Promise<boolean> {
-  const outcome = await boundedCall(controls.interrupt({ sessionID }), INTERRUPT_TIMEOUT_MS, sleep);
-  return outcome.kind !== "timeout";
+  for (let attempt = 0; attempt <= CLEANUP_RECOVERY_ATTEMPTS; attempt += 1) {
+    const outcome = await boundedCall(controls.interrupt({ sessionID }), INTERRUPT_TIMEOUT_MS, sleep);
+    if (outcome.kind === "done") return true;
+  }
+  return false;
 }
 
 export async function stopAndRemove(
@@ -175,7 +178,7 @@ export async function stopAndRemove(
   while (attempts <= CLEANUP_RECOVERY_ATTEMPTS) {
     attempts += 1;
     const outcome = await boundedCall(controls.remove({ sessionID }), REMOVE_TIMEOUT_MS, sleep);
-    if (outcome.kind !== "timeout") {
+    if (outcome.kind === "done") {
       removed = true;
       break;
     }

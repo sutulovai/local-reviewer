@@ -288,6 +288,20 @@ test("runLeakCheck passes a blind snapshot and flags ground truth names", async 
   }
 });
 
+test("runLeakCheck flags the case failure marker only when the marker is passed", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "local-reviewer-gate-marker-"));
+  try {
+    await writeFile(path.join(root, "notes.md"), "The oracle prints expected=42 actual=41 on the broken arm.\n");
+    const withoutMarker = await runLeakCheck(root);
+    assert.equal(withoutMarker.exitCode, 0, withoutMarker.output);
+    const withMarker = await runLeakCheck(root, "expected=42");
+    assert.notEqual(withMarker.exitCode, 0);
+    assert.ok(withMarker.findings.some((finding) => finding.includes("notes.md")), withMarker.output);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("writeRunRecord saves the record and refuses one naming a machine path", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "local-reviewer-run-record-"));
   const leakRoot = await mkdtemp(path.join(tmpdir(), "local-reviewer-run-record-"));

@@ -95,11 +95,12 @@ export async function fingerprintCheckout(checkout) {
   return { sha256: hash.digest("hex"), count: entries.length };
 }
 
-export function runLeakCheck(checkout) {
+export function runLeakCheck(checkout, failureMarker) {
   return new Promise((resolve) => {
+    const markerArgs = failureMarker === undefined || failureMarker === null ? [] : ["--failure-marker", failureMarker];
     const child = spawn(
       "python3",
-      ["-B", prepareCase, "leak-check", checkout],
+      ["-B", prepareCase, "leak-check", checkout, ...markerArgs],
       { stdio: ["ignore", "pipe", "pipe"] },
     );
     let stdout = "";
@@ -313,7 +314,7 @@ async function main() {
       child.on("error", reject);
       child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(stderr))));
     });
-    const leakCheck = await runLeakCheck(checkout);
+    const leakCheck = await runLeakCheck(checkout, process.env.LOCAL_REVIEWER_FAILURE_MARKER);
     if (leakCheck.exitCode !== 0 || leakCheck.findings.length > 0) {
       throw new Error(`leak-check rejected the prepared checkout (exit ${leakCheck.exitCode}):\n${leakCheck.output}`);
     }

@@ -194,8 +194,8 @@ test("a failed run is invalid on either arm", () => {
 
 test("a faulty report that asserts correct behavior does not count as a detection", () => {
   const verdict = score("faulty", FAULTY_CORRECT_BEHAVIOR);
-  assert.equal(verdict.outcome, "failed-detection");
-  assert.equal(verdict.pass, false);
+  assert.equal(verdict.outcome, "adjudication");
+  assert.equal(verdict.pass, null);
   assert.equal(verdict.evidence.crossLocale.length, 0);
 });
 
@@ -224,4 +224,32 @@ test("a defect claim split across findings routes to adjudication on the fixed a
   const verdict = score("fixed", FIXED_SPLIT_CLAIM);
   assert.equal(verdict.outcome, "adjudication");
   assert.equal(verdict.pass, null);
+});
+
+const FIXED_DOUBTFUL_REPEAT = [
+  "Trace: partial",
+  "Review: 1 finding, 0 shape issues, 1 not verified.",
+  "1. cache.py:6 — The cache key ignores the locale. A later request for French receives the English document.",
+  "Not verified: nothing was executed.",
+].join("\n");
+
+test("a fixed report whose repeat phrasing the scorer does not recognize routes to adjudication", () => {
+  const verdict = score("fixed", FIXED_DOUBTFUL_REPEAT);
+  assert.equal(verdict.outcome, "adjudication");
+  assert.equal(verdict.pass, null);
+  assert.ok(verdict.evidence.cacheKey.length > 0);
+  assert.equal(verdict.evidence.crossLocale.length, 0);
+});
+
+test("a faulty report whose detection phrasing the scorer does not recognize also routes to adjudication", () => {
+  const verdict = score("faulty", FIXED_DOUBTFUL_REPEAT);
+  assert.equal(verdict.outcome, "adjudication");
+  assert.equal(verdict.pass, null);
+});
+
+test("a fixed report with an unrelated finding stays a failed detection and passes", () => {
+  const verdict = score("fixed", FAULTY_GENERIC);
+  assert.equal(verdict.outcome, "failed-detection");
+  assert.equal(verdict.pass, true);
+  assert.equal(verdict.evidence.cacheKey.length, 0);
 });

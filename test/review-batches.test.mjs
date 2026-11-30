@@ -16,9 +16,10 @@ const {
   planBatches,
   sanitizeDetail,
   selectedBatchCount,
+  usableBatchReport,
 } = await import("../dist/review-batches.js");
-const { batchCharLimit, MAX_TOTAL_PATCH_CHARS } = await import("../dist/review-prompt.js");
-const { composeDiffResult, coverageLine } = await import("../dist/review-coverage.js");
+const { batchCharLimit, MAX_TOTAL_PATCH_CHARS, reviewPrompt } = await import("../dist/review-prompt.js");
+const { composeDiffResult, coverageCounts, coverageLine } = await import("../dist/review-coverage.js");
 const { preflightBudget } = await import("../dist/review-selection.js");
 
 function input(path, patch, extras = {}) {
@@ -621,7 +622,7 @@ test("the head counts only the batches the review attempted", () => {
 
 test("a failed batch is not counted as a clean review in the merged head", () => {
   const merged = mergeBatchResults([{ name: "src/a", paths: ["src/a.ts"], report: null }]);
-  assert.ok(merged.startsWith("The review found no findings across 1 batch; 1 returned no report."), merged);
+  assert.ok(merged.startsWith("Review failed: every batch failed (1 returned no report)."), merged);
   assert.ok(!merged.includes("no defects"), merged);
 });
 
@@ -750,19 +751,19 @@ test("a session setup error is named as its kind in the batch section and the he
 test("a timeout outcome is named as a timeout, not folded into a generic empty result", () => {
   const merged = mergeBatchResults([{ name: "src/a", paths: ["src/a.ts"], report: null, failure: "timeout" }]);
   assert.ok(merged.includes("Not reviewed: the review of this batch timed out."), merged);
-  assert.ok(merged.startsWith("The review found no findings across 1 batch; 1 timed out."), merged);
+  assert.ok(merged.startsWith("Review failed: every batch failed (1 timed out)."), merged);
 });
 
 test("an empty outcome names the empty result kind", () => {
   const merged = mergeBatchResults([{ name: "src/a", paths: ["src/a.ts"], report: null, failure: "empty" }]);
   assert.ok(merged.includes("Not reviewed: the child session returned an empty report."), merged);
-  assert.ok(merged.startsWith("The review found no findings across 1 batch; 1 returned no report."), merged);
+  assert.ok(merged.startsWith("Review failed: every batch failed (1 returned no report)."), merged);
 });
 
 test("a cancelled batch is its own kind and never reads as a timeout", () => {
   const merged = mergeBatchResults([{ name: "src/a", paths: ["src/a.ts"], report: null, failure: "cancelled" }]);
   assert.ok(merged.includes("Not reviewed: the review of this batch was cancelled."), merged);
-  assert.ok(merged.startsWith("The review found no findings across 1 batch; 1 was cancelled."), merged);
+  assert.ok(merged.startsWith("Review failed: every batch failed (1 was cancelled)."), merged);
   assert.ok(!merged.includes("timed out"), merged);
 });
 
@@ -783,7 +784,9 @@ test("with no successful batches the head names the failure kinds and never clai
     { name: "src/b", paths: ["src/b.ts"], report: null, failure: "timeout" },
   ]);
   assert.ok(
-    merged.startsWith("The review found no findings across 2 batches; 1 failed: session setup error, 1 timed out."),
+    merged.startsWith(
+      "Review failed: every batch failed (1 failed: session setup error, 1 timed out).",
+    ),
     merged,
   );
   assert.ok(!merged.includes("no defects"), merged);
@@ -823,4 +826,97 @@ test("a non-sensitive failure detail survives sanitization unchanged", () => {
     sanitizeDetail("model setup rejected: gpustack/glm-5.3-flash is not available"),
     "model setup rejected: gpustack/glm-5.3-flash is not available",
   );
+});
+
+test("usableBatchReport requires findings or a verdict backed by a Not verified section", () => {
+  assert.equal(usableBatchReport("Unable to read the workspace files."), false);
+  assert.equal(usableBatchReport("I could not access the repository."), false);
+  assert.equal(usableBatchReport("No defects found.\n\n## Not verified\n\n- Nothing was executed."), true);
+  assert.equal(usableBatchReport("1. src/a.ts:9 the guard runs after the write"), true);
+  assert.equal(usableBatchReport(""), false);
+});
+
+test("a refusal carrying a Not verified section is still not a usable report", () => {
+  assert.equal(usableBatchReport("Unable to read the workspace files.\n\n## Not verified\n- Every file."), false);
+  assert.equal(usableBatchReport("Could not list the changes.\n\n## Not verified\n- nothing."), false);
+  assert.equal(usableBatchReport("All checked paths passed.\n\n## Not verified\n- Nothing was executed."), false);
+});
+
+test("only the exact mandated affirmative line makes a finding-free report usable", () => {
+  assert.equal(usableBatchReport("No defects found.\n\n## Not verified\n- Nothing was executed."), true);
+  assert.equal(usableBatchReport("Preamble.\nNo defects found.\n\n## Not verified\n- Nothing was executed."), true);
+  assert.equal(usableBatchReport("no defects found\n\n## Not verified\n- Nothing was executed."), false);
+  assert.equal(usableBatchReport("No defects found."), false);
+});
+
+test("mergeBatchResults renders an unusable batch as not reviewed with its reply preserved", () => {
+  const merged = mergeBatchResults([
+    { name: "src/a", paths: ["src/a.ts"], report: null, failure: "unusable", failureDetail: "Unable to read the workspace files." },
+  ]);
+  assert.ok(!merged.includes("no defects"), merged);
+  assert.ok(merged.includes("not a usable report"), merged);
+  assert.ok(merged.includes("Unable to read the workspace files."), merged);
+});
+
+test("mergeBatchResults keeps findings from the usable batch next to an unusable one", () => {
+  const merged = mergeBatchResults([
+    {
+      name: "src/a",
+      paths: ["src/a.ts"],
+      report: null,
+      failure: "unusable",
+      failureDetail: "Unable to read the workspace files.",
+    },
+    {
+      name: "src/b",
+      paths: ["src/b.ts"],
+      report: "1. src/b.ts:9 the cache key ignores the locale, so a later request receives stale content.\n\n## Not verified\n\n- Nothing was executed.",
+    },
+  ]);
+  assert.ok(merged.includes("The review found 1 finding across 2 batches"), merged);
+  assert.ok(merged.includes("returned no usable report"), merged);
+  assert.ok(merged.includes("src/b.ts:9"), merged);
+  assert.ok(merged.includes("Unable to read the workspace files."), merged);
+});
+
+test("mergeBatchResults still reports no defects when every batch carried a usable clean report", () => {
+  const clean = "No defects found.\n\n## Not verified\n\n- Nothing was executed.";
+  const merged = mergeBatchResults([
+    { name: "src/a", paths: ["src/a.ts"], report: clean },
+    { name: "src/b", paths: ["src/b.ts"], report: clean },
+  ]);
+  assert.ok(merged.includes("The review found no defects across 2 batches."), merged);
+});
+
+test("one omission set drives plan, prompt, and coverage for a single oversized batch", () => {
+  const limit = 50_000;
+  const big = { path: "big.ts", status: "unstaged", patch: "+".repeat(60_000), content: null, excluded: null };
+  const plan = planBatches([big], [], limit);
+  assert.equal(plan.batches.length, 1);
+  const omitted = plan.batches[0].omitted;
+  assert.deepEqual([...omitted], ["big.ts"]);
+  const prompt = reviewPrompt([big], [], [], undefined, true, omitted);
+  assert.ok(prompt.includes("patch omitted (total diff size limit)"), prompt);
+  assert.ok(!prompt.includes("+".repeat(60_000)), prompt);
+  const counts = coverageCounts([big], limit, omitted);
+  assert.equal(counts.offered, 0);
+  assert.equal(counts.reasons["by the size limit"], 1);
+});
+
+test("an all-unusable merge discloses preserved replies with dispatch counts and never a clean bill", () => {
+  const refusalA = "Unable to read the workspace files.";
+  const refusalB = "I could not access the repository.";
+  const outcomes = [
+    { name: "alpha.py", paths: ["alpha.py"], report: null, failure: "unusable", failureDetail: refusalA },
+    { name: "beta.py", paths: ["beta.py"], report: null, failure: "unusable", failureDetail: refusalB },
+  ];
+  const merged = mergeBatchResults(outcomes);
+  const dispatch = batchDispatch(2, [{ name: "alpha.py", inputs: [], context: [], omitted: new Set() }, { name: "beta.py", inputs: [], context: [], omitted: new Set() }], outcomes, []);
+  const result = composeDiffResult(merged, [], [], [], "caller", 2, new Set(), undefined, true, dispatch);
+  assert.ok(!/found no defects/.test(result), result);
+  assert.ok(!/found no findings/.test(result), result);
+  assert.ok(result.includes("Unable to read the workspace files."), result);
+  assert.ok(result.includes("I could not access the repository."), result);
+  assert.match(result, /2 batches planned, 2 attempted, 0 completed, 2 failed, 0 deferred/);
+  assert.match(result, /not a usable report/);
 });

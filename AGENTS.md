@@ -15,6 +15,7 @@ These instructions also work by opening the linked files directly. The coordinat
 ## Specs and verification
 
 - Start with `openspec list` to find active proposals. Read the applicable requirements under `openspec/specs/` and any active change under `openspec/changes/` before changing behavior.
+- Every change must be present in specs: no code, config, or process change ships without a matching requirement in `openspec/specs/` (directly or via an active change under `openspec/changes/`). If no spec covers it, create or extend the OpenSpec change first, then implement.
 - Update the spec alongside a behavior change and run `openspec validate --all --strict`.
 - Judge review quality against faulty and corrected revisions using the same neutral request. File counts alone do not establish that the reviewer followed a handoff or found a defect.
 - From the project root run `python3 -B scripts/check.py`; prerequisites are in the [README](README.md).

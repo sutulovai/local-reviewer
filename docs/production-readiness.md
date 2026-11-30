@@ -54,6 +54,7 @@ Closed decisions:
 - The calling session is not restricted: it may start reviewing on its own, or run code, instead of calling the tool.
 - Reference search is a word-bounded name match over non-prose files: dynamic references are invisible, and a name shared with a definition or string in another source or configuration file produces false references.
 - Batch names come from directories; a batch split inside one directory gets a numeric suffix.
+- Snapshot admission's answer scan matches narrow explicit markers and the case's failure marker in file contents; paraphrased answers, binary files, and files over 1 MiB are not detected, and the admission record states this.
 
 ## Next work, in order
 

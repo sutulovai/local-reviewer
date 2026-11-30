@@ -6,6 +6,7 @@ import {
   batchReportParts,
   findingCitation,
 } from "./report-shape.js";
+import { NO_FINDINGS_LINE } from "./review-prompt.js";
 import type { PreflightBudget, ReviewInput } from "./review-selection.js";
 
 export const MAX_CONCURRENT_BATCHES = 3;
@@ -92,7 +93,7 @@ export interface BatchPlan {
   readonly batches: readonly ReviewBatch[];
 }
 
-export type BatchFailure = "setup-error" | "failed" | "timeout" | "empty" | "cancelled";
+export type BatchFailure = "setup-error" | "failed" | "timeout" | "empty" | "cancelled" | "unusable";
 
 export interface BatchOutcome {
   readonly name: string;
@@ -128,6 +129,8 @@ function failureLabel(outcome: Pick<BatchOutcome, "failure">): string {
       return "failed: session setup error";
     case "failed":
       return "failed";
+    case "unusable":
+      return "returned no usable report";
     default:
       return "returned no report";
   }
@@ -489,6 +492,17 @@ export function planBatches(
   return { batches };
 }
 
+const MAX_ECHOED_REPLY_CHARS = 600;
+
+function cappedReply(detail: string): string {
+  const flat = detail.replace(/\s+/g, " ").trim();
+  return flat.length > MAX_ECHOED_REPLY_CHARS ? `${flat.slice(0, MAX_ECHOED_REPLY_CHARS)}…` : flat;
+}
+
+export function unusableReportHeadline(detail: string): string {
+  return `Review failed: the review returned no usable report (it numbered no findings and did not carry the line "${NO_FINDINGS_LINE}" backed by a Not verified section). The reply was: ${cappedReply(sanitizeDetail(detail))}`;
+}
+
 function notReviewedReason(outcome: BatchOutcome): string {
   if (outcome.deferred === true) {
     return "Not reviewed: the requested batch count stopped before this batch.";
@@ -499,6 +513,11 @@ function notReviewedReason(outcome: BatchOutcome): string {
       return "Not reviewed: the review of this batch timed out.";
     case "empty":
       return "Not reviewed: the child session returned an empty report.";
+    case "unusable":
+      return (
+        'Not reviewed: the batch reply is not a usable report (it numbered no findings and did not carry the line "No defects found." backed by a Not verified section). The reply was: ' +
+        cappedReply(detail)
+      );
     case "cancelled":
       return `Not reviewed: the review of this batch was cancelled${detail === "" ? "" : `: ${detail}`}.`;
     case "setup-error":
@@ -508,6 +527,13 @@ function notReviewedReason(outcome: BatchOutcome): string {
     default:
       return "Not reviewed: the review of this batch timed out or returned no report.";
   }
+}
+
+export function usableBatchReport(report: string): boolean {
+  const parts = batchReportParts(report);
+  if (parts.findings.length > 0) return true;
+  if (parts.notVerified.length === 0) return false;
+  return report.split("\n").some((line) => line.trim() === NO_FINDINGS_LINE);
 }
 
 export function mergeBatchResults(outcomes: readonly BatchOutcome[], omissions?: readonly string[]): string {
@@ -566,7 +592,9 @@ export function mergeBatchResults(outcomes: readonly BatchOutcome[], omissions?:
       ? `The review found ${count} finding${count === 1 ? "" : "s"} across ${attempted} ${batchWord}${failurePart}.`
       : failed === 0
         ? `The review found no defects across ${attempted} ${batchWord}.`
-        : `The review found no findings across ${attempted} ${batchWord}${failurePart}.`;
+        : attempted > 0 && failed === attempted
+          ? `Review failed: every batch failed (${batchFailureSummary(outcomes.filter((outcome) => outcome.deferred !== true))}).`
+          : `The review found no findings across ${attempted} ${batchWord}${failurePart}.`;
   const findingsSection = ["## Findings", "", ...(findingLines.length > 0 ? findingLines : ["None."])].join("\n");
   const omissionLines = omissions === undefined || omissions.length === 0 ? [] : [...omissions, ""];
   return [head, "", ...omissionLines, findingsSection, "", batchSections.join("\n\n")].join("\n");

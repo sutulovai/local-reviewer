@@ -39,6 +39,8 @@ import {
   planBatches,
   selectedBatchCount,
   UNATTENDED_BATCHES_INSTRUCTION,
+  unusableReportHeadline,
+  usableBatchReport,
 } from "./review-batches.js";
 import type { ReviewBatch, BatchRunOutcome } from "./review-batches.js";
 import { composeShapedReport } from "./report-shape.js";
@@ -49,6 +51,7 @@ import { preflightBudget, selectChanges, withOmissions } from "./review-selectio
 import {
   boundedCall,
   boundedTurn,
+  boundedInterrupt,
   childSessionModel,
   mayReleaseProtection,
   promptTurn,
@@ -93,30 +96,41 @@ function setupTimeoutDetail(): string {
   return `session setup did not settle within ${CREATE_TIMEOUT_MS} ms`;
 }
 
+type RepairOutcome = {
+  readonly text: string | null;
+  readonly failure: string | undefined;
+  readonly childMayRun: boolean;
+};
+
 async function repairReply(
   ctx: Plugin.Context,
   sessionID: string,
   startedAt: number,
   prompt: string,
   signal?: AbortSignal,
-): Promise<{ readonly text: string | null; readonly failure: string | undefined }> {
+  sleep: (milliseconds: number) => Promise<unknown> = delay,
+): Promise<RepairOutcome> {
   const remaining = REVIEW_TIMEOUT_MS - (Date.now() - startedAt);
-  if (remaining <= 0) return { text: null, failure: "no time remained for the repair" };
-  const outcome = await boundedTurn(promptTurn(ctx.session, sessionID, prompt), remaining, delay, signal);
+  if (remaining <= 0) return { text: null, failure: "no time remained for the repair", childMayRun: false };
+  const outcome = await boundedTurn(promptTurn(ctx.session, sessionID, prompt), remaining, sleep, signal);
   if (outcome.kind === "cancelled") {
-    return { text: null, failure: "the repair was cancelled: the caller aborted the request" };
+    return { text: null, failure: "the repair was cancelled: the caller aborted the request", childMayRun: true };
   }
   if (outcome.kind === "timeout") {
-    await ctx.session.interrupt({ sessionID }).catch(() => undefined);
-    return { text: null, failure: `the repair timed out after ${remaining} ms` };
+    const quiescent = await boundedInterrupt(ctx.session, sessionID, sleep);
+    return {
+      text: null,
+      failure: `the repair timed out after ${remaining} ms`,
+      childMayRun: !quiescent,
+    };
   }
   if (outcome.turn.kind === "failed") {
-    return { text: null, failure: `the repair failed: ${outcome.turn.status}` };
+    return { text: null, failure: `the repair failed: ${outcome.turn.status}`, childMayRun: false };
   }
   if (outcome.turn.kind === "empty") {
-    return { text: null, failure: "the repair reply was empty" };
+    return { text: null, failure: "the repair reply was empty", childMayRun: false };
   }
-  return { text: outcome.turn.text, failure: undefined };
+  return { text: outcome.turn.text, failure: undefined, childMayRun: false };
 }
 
 const READ_ONLY_PERMISSIONS = [
@@ -180,7 +194,11 @@ async function runBatchReview(
       return { report: null, failure: "failed", failureDetail: turn.turn.status };
     }
     if (turn.turn.kind === "empty") return { report: null, failure: "empty" };
-    return { report: turn.turn.text };
+    const text = turn.turn.text;
+    if (!usableBatchReport(text)) {
+      return { report: null, failure: "unusable", failureDetail: text };
+    }
+    return { report: text };
   };
   let outcome: BatchRunOutcome;
   try {
@@ -236,17 +254,20 @@ export async function finishFlowReport(
   report: string,
   signal?: AbortSignal,
   entrySearchIncomplete = false,
-): Promise<string> {
+  sleep: (milliseconds: number) => Promise<unknown> = delay,
+): Promise<{ readonly content: string; readonly childMayRun: boolean }> {
   let verdictSource = report;
   let body = report;
   let repairFailure: string | undefined;
+  let childMayRun = false;
   if (repairNeeded(flowVerdict(report), 0)) {
-    const repair = await repairReply(ctx, sessionID, startedAt, flowRepairPrompt(), signal);
+    const repair = await repairReply(ctx, sessionID, startedAt, flowRepairPrompt(), signal, sleep);
     if (repair.text !== null) {
       verdictSource = repair.text;
       body = composeFlowReport(report, repair.text);
     } else {
       repairFailure = repair.failure;
+      childMayRun = repair.childMayRun;
     }
   }
   const verdict = flowVerdict(verdictSource);
@@ -261,7 +282,10 @@ export async function finishFlowReport(
     repairFailure === undefined
       ? ""
       : `\n\nThe formatting repair did not complete (${repairFailure}); the original report is kept above unchanged.`;
-  return `${line}\n\n${shaped}${entryNote}${declared}${unverified}${disclosed}`;
+  return {
+    content: `${line}\n\n${shaped}${entryNote}${declared}${unverified}${disclosed}`,
+    childMayRun,
+  };
 }
 
 export const REVIEW_TOOL_DESCRIPTION =
@@ -378,7 +402,14 @@ export default Plugin.define({
               const plannedBatches = plan.batches.slice(0, selectedCount);
               const deferredBatches = plan.batches.slice(selectedCount);
               if (plan.batches.length === 1) {
-                prompt = reviewPrompt(inputs, commentLines, tracedDefinitions, commands, commentRule);
+                prompt = reviewPrompt(
+                  inputs,
+                  commentLines,
+                  tracedDefinitions,
+                  commands,
+                  commentRule,
+                  plan.batches[0]?.omitted ?? new Set(),
+                );
                 singleBatches = plan.batches;
               } else {
                 const caller = await ctx.session.get({ sessionID: context.sessionID });
@@ -398,11 +429,12 @@ export default Plugin.define({
                   signal,
                 );
                 poolOutcomes = outcomes;
-                if (outcomes.every((outcome) => outcome.report === null) && deferredBatches.length === 0) {
-                  const headline = signal?.aborted
-                    ? `Review cancelled: the caller aborted the request (${batchFailureSummary(outcomes)}).`
-                    : `Review failed: every batch failed (${batchFailureSummary(outcomes)}).`;
-                  return abortedReviewResult(headline, inputs, coverage);
+                if (signal?.aborted && outcomes.every((outcome) => outcome.report === null) && deferredBatches.length === 0) {
+                  return abortedReviewResult(
+                    `Review cancelled: the caller aborted the request (${batchFailureSummary(outcomes)}).`,
+                    inputs,
+                    coverage,
+                  );
                 }
                 const dispatch = batchDispatch(plan.batches.length, plannedBatches, outcomes, deferredBatches);
                 const merged = mergeBatchResults(
@@ -490,9 +522,14 @@ export default Plugin.define({
             const text = outcome.turn.text;
             const reviewed = reviewedByLine(callerModel);
             if (flow !== undefined) {
+              const finished = await finishFlowReport(ctx, child.id, startedAt, text, signal, entrySearchIncomplete);
+              if (finished.childMayRun) needsStop = true;
               return {
-                content: `${await finishFlowReport(ctx, child.id, startedAt, text, signal, entrySearchIncomplete)}\n\n${reviewed}`,
+                content: `${finished.content}\n\n${reviewed}`,
               };
+            }
+            if (!usableBatchReport(text)) {
+              return abortedReviewResult(unusableReportHeadline(text), inputs, coverage);
             }
             return {
               content: composeDiffResult(
@@ -502,7 +539,7 @@ export default Plugin.define({
                 inputs,
                 reviewed,
                 1,
-                undefined,
+                singleBatches[0]?.omitted,
                 commands,
                 commentRule,
                 batchDispatch(1, singleBatches, [{ report: text }], []),

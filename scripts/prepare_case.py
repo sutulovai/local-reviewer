@@ -28,6 +28,19 @@ GROUND_TRUTH_TOKENS = (
     "fix-history",
 )
 CASE_ROOT_SKIPPED_NAMES = {"results", "faulty", "fixed"}
+ANSWER_MARKERS = (
+    "ground truth",
+    "expected finding",
+    "seeded bug",
+    "oracle expects",
+    "the reviewer should find",
+    "the reviewer should report",
+)
+MAX_SCAN_BYTES = 1_048_576
+ANSWER_SCAN_LIMIT = (
+    "narrow explicit answer markers only; paraphrased answers, binary files,"
+    f" and files over {MAX_SCAN_BYTES} bytes are not detected"
+)
 EXCLUDED_CASE_IDS = {
     "32": "its no-defect claim is unvalidated; excluded until its owner reclassifies or repairs it append-only",
 }
@@ -98,7 +111,22 @@ def inventory(snapshot):
     )
 
 
-def leak_findings(snapshot, require_single_commit=False):
+def answer_marker_findings(path, relative, failure_marker):
+    if path.stat().st_size > MAX_SCAN_BYTES:
+        return []
+    data = path.read_bytes()
+    if b"\x00" in data:
+        return []
+    text = data.decode("utf-8", errors="replace").lower()
+    markers = ANSWER_MARKERS if failure_marker is None else (*ANSWER_MARKERS, failure_marker.lower())
+    return [
+        f"{relative}: content states the answer ({marker})"
+        for marker in markers
+        if marker in text
+    ]
+
+
+def leak_findings(snapshot, require_single_commit=False, failure_marker=None):
     findings = []
     for path in sorted(snapshot.rglob("*")):
         relative = path.relative_to(snapshot).as_posix()
@@ -108,6 +136,8 @@ def leak_findings(snapshot, require_single_commit=False):
             if token in relative.lower():
                 findings.append(f"{relative}: name carries ground truth ({token})")
                 break
+        if path.is_file():
+            findings.extend(answer_marker_findings(path, relative, failure_marker))
     if require_single_commit:
         if not (snapshot / ".git").exists():
             findings.append("snapshot is not a git repository")
@@ -176,8 +206,12 @@ def admit_pair(case, destination_root, oracle_template, failure_marker):
         snapshot = build_snapshot(case, revision, destination_root / revision)
         record["arms"][revision] = {
             "inventory": inventory(snapshot),
-            "leaks": [scrub_paths(finding, roots) for finding in leak_findings(snapshot, True)],
+            "leaks": [
+                scrub_paths(finding, roots)
+                for finding in leak_findings(snapshot, True, failure_marker)
+            ],
         }
+    record["answerScan"] = {"limit": ANSWER_SCAN_LIMIT, "markers": list(ANSWER_MARKERS)}
     admitted = True
     reason = "oracle separated the pair"
     if any(record["arms"][revision]["leaks"] for revision in ("faulty", "fixed")):
@@ -239,11 +273,16 @@ def main():
     )
     leak = sub.add_parser("leak-check", help="fail on ground truth leaked into a snapshot")
     leak.add_argument("snapshot", type=Path)
+    leak.add_argument(
+        "--failure-marker",
+        default=None,
+        help="the case's own failure marker, passed to the content scan",
+    )
     args = parser.parse_args()
     if args.command in ("faulty", "fixed"):
         prepare(args.command, args.destination)
     elif args.command == "leak-check":
-        findings = leak_findings(args.snapshot)
+        findings = leak_findings(args.snapshot, False, args.failure_marker)
         for finding in findings:
             print(finding)
         raise SystemExit(1 if findings else 0)

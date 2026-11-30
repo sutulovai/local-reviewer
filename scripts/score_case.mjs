@@ -82,13 +82,12 @@ const findings = invalid
       outcome: statesWrongOutcome(text),
     }));
 const confirmed = findings.some((finding) => finding.cause && finding.outcome);
-const splitAcrossFindings =
-  !confirmed && findings.some((f) => f.cause) && findings.some((f) => f.outcome);
+const stated = findings.some((finding) => finding.cause);
 const outcome = invalid
   ? "invalid"
   : confirmed
     ? "confirmed-detection"
-    : splitAcrossFindings
+    : stated
       ? "adjudication"
       : "failed-detection";
 const pass =

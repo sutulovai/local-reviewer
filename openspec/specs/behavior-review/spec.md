@@ -36,6 +36,11 @@ The plugin SHALL account for staged, unstaged, and non-ignored untracked changes
 - **AND** each batch is reviewed in its own read-only child session, at most three running at once
 - **AND** the result carries one numbering sequence across all batches with duplicates removed.
 
+#### Scenario: A single batch obeys the configured size limit
+- **WHEN** one batch is planned and a patch exceeds the configured batch size limit
+- **THEN** the single review's prompt omits that patch and directs the reviewer to read the file
+- **AND** the coverage line and the result name the path as omitted by the size limit, from the same omission set that planned the batches.
+
 #### Scenario: A gateway accepts one request at a time
 - **WHEN** the batch concurrency limit is set to 1
 - **THEN** the batches are reviewed one after another instead of concurrently.
@@ -51,6 +56,12 @@ The plugin SHALL account for staged, unstaged, and non-ignored untracked changes
 #### Scenario: A batch fails
 - **WHEN** one batch times out or ends without a report
 - **THEN** the result names that batch and its paths as not reviewed, and the findings of the other batches are still returned.
+
+#### Scenario: A batch reply without a usable verdict is not a clean bill
+- **WHEN** a batch reply numbers no findings and does not carry the exact affirmative no-findings line the prompt mandates, backed by a "Not verified" section
+- **THEN** that batch is recorded as failed, not completed, and its reply text is preserved under its batch as the reason
+- **AND** the merged result never claims no defects from that reply, while findings from other batches are still returned.
+- **AND** when every batch fails, the result opens with a failure head and still discloses each failed batch's preserved reason and the dispatch counts.
 
 #### Scenario: Findings of all batches precede the batch lists
 - **WHEN** the batch results are merged into one result
@@ -104,6 +115,11 @@ The plugin SHALL account for staged, unstaged, and non-ignored untracked changes
 #### Scenario: A staged-only line is not presented as current worktree evidence
 - **WHEN** a patch is labeled as staged-only
 - **THEN** line coordinates taken from it are tied to that side and are not presented as current worktree lines.
+
+#### Scenario: An untracked path is read or disclosed unread
+- **WHEN** a changed untracked path is listed without a patch
+- **THEN** the review prompt instructs the reviewer to read the file or to state under the not-verified heading that it did not read it
+- **AND** the coverage counts still list the path as offered without a patch, never as a patch offered or as read.
 
 #### Scenario: Different defects at one location are both preserved
 - **WHEN** two batches report different defects that cite the same `path:line`
@@ -260,6 +276,11 @@ Evaluation SHALL use the same neutral review request on a faulty revision and it
 - **THEN** the scorer does not count that finding as having found the defect
 - **AND** wording that could connect the two but does not is routed to adjudication instead of being scored.
 
+#### Scenario: A doubtful repeat is adjudicated, not passed
+- **WHEN** a corrected-arm finding states the seeded causal claim but its wrong-outcome wording is not recognized by the scorer
+- **THEN** the run is recorded as adjudication with no pass verdict, for a human to decide
+- **AND** findings without the causal claim still leave the corrected arm a valid failed detection, and unverified claims stay outside scoring.
+
 #### Scenario: Missing verification does not fail a correct fixed arm
 - **WHEN** the corrected arm does not repeat the defect and separately states it did not verify a related claim
 - **THEN** the corrected arm passes and the unverified claim is listed as unresolved.
@@ -283,6 +304,12 @@ Evaluation SHALL use the same neutral review request on a faulty revision and it
 #### Scenario: No ground truth reaches the reviewed inventory
 - **WHEN** the reviewer-visible inventory of a prepared pair is inspected
 - **THEN** neither snapshot contains a case catalog, a sibling or current oracle, answer-bearing names, fix history, or ancestor contributor rules, and the campaign fails when ground truth leaks.
+
+#### Scenario: Explicit answers are caught by content, not only by name
+- **WHEN** a case file with an ordinary name states the oracle's answer through a narrow answer marker or the case's own failure marker
+- **THEN** both the pair gate and the leak check fail admission and name the file and the marker
+- **AND** the leak-check gate accepts the case's failure marker as an argument, so the runner's pre-spawn gate scans for the same marker admission scanned for
+- **AND** ordinary prose and code without those markers stay admitted, and the record states that paraphrased answers, binary files, and oversized files are not detected.
 
 #### Scenario: A known-broken seeded case stays excluded
 - **WHEN** a seeded case's faulty revision holds a real defect so it is not a no-defect refactor
@@ -494,6 +521,20 @@ The plugin SHALL carry the host's abort signal through preflight, queued work, a
 #### Scenario: A child created after cancellation is not awaited forever
 - **WHEN** a child session resolves after its invocation was already cancelled
 - **THEN** the plugin bounds the wait, interrupts and removes that child, and records the outcome.
+
+#### Scenario: A rejected control is not confirmed cleanup
+- **WHEN** the interrupt or removal call for a child rejects or does not settle within its bound
+- **THEN** the plugin retries within the bounded recovery budget and records the control as unconfirmed, never as quiescent or removed
+- **AND** the result surfaces the unconfirmed cleanup with its recovery instruction instead of a confirmed stop.
+
+#### Scenario: A repair-timeout interrupt is bounded and truthful
+- **WHEN** the formatting repair times out while the child may still be producing it
+- **THEN** the interrupt is attempted under a bound and never awaited without one
+- **AND** a child not confirmed interrupted is handed to the final cleanup as possibly running, and quiescence is claimed only after a confirmed stop.
+
+#### Scenario: A cancelled repair is not claimed quiescent
+- **WHEN** the formatting repair turn is cancelled by the caller's abort while the repair prompt may still be in flight
+- **THEN** the child is handed to the final cleanup as possibly running, so the final cleanup interrupts it instead of claiming quiescence without a stop.
 
 #### Scenario: Unconfirmed cleanup surfaces with a bounded recovery path
 - **WHEN** cleanup cannot be confirmed within its bound

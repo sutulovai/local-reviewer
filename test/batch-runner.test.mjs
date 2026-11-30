@@ -41,34 +41,38 @@ function fakeCtx(text) {
 
 const batch = (name) => ({ name, inputs: [], context: [], omitted: new Set() });
 const reportOutcome = (text) => ({ report: text });
+const USABLE_SUFFIX = "\n\n## Not verified\n\n- nothing was executed.";
+const USABLE_REPORT = `No defects found.${USABLE_SUFFIX}`;
+const childReport = (sessionID) => `No defects found.\n\n## Not verified\n\n- report for ${sessionID}`;
 
 test("runBatchPool runs batches one after another at concurrency 1", async () => {
   const batches = [batch("a"), batch("b"), batch("c")];
-  const fake = fakeCtx(`report`);
+  const fake = fakeCtx(USABLE_REPORT);
   const outcomes = await runBatchPool(fake.ctx, new Set(), "parent", undefined, batches, ["p-a", "p-b", "p-c"], {
     LOCAL_REVIEWER_BATCH_CONCURRENCY: "1",
   });
-  assert.deepEqual(outcomes, batches.map(() => reportOutcome("report")));
+  assert.deepEqual(outcomes, batches.map(() => reportOutcome(USABLE_REPORT)));
   assert.equal(fake.peak(), 1);
   assert.equal(fake.tracked().length, 3);
 });
 
 test("runBatchPool keeps at most three sessions in flight by default and returns outcomes in batch order", async () => {
   const batches = [batch("a"), batch("b"), batch("c"), batch("d"), batch("e")];
-  const fake = fakeCtx(`report`);
+  const fake = fakeCtx(USABLE_REPORT);
   const outcomes = await runBatchPool(fake.ctx, new Set(), "parent", undefined, batches, batches.map(() => "p"));
-  assert.deepEqual(outcomes, batches.map(() => reportOutcome("report")));
+  assert.deepEqual(outcomes, batches.map(() => reportOutcome(USABLE_REPORT)));
   assert.equal(fake.peak() <= 3, true);
 });
 
 test("a batch result is returned even when the child session cannot be removed", async () => {
-  const fake = fakeCtx("report");
+  const fake = fakeCtx(USABLE_REPORT);
   fake.ctx.session.remove = async () => {
     throw new Error("session already gone");
   };
   const outcomes = await runBatchPool(fake.ctx, new Set(), "parent", undefined, [batch("a")], ["p-a"], {});
   assert.equal(outcomes.length, 1);
-  assert.deepEqual(outcomes[0], reportOutcome("report"));
+  assert.deepEqual(outcomes[0].report, USABLE_REPORT);
+  assert.match(outcomes[0].unconfirmedRemoval ?? "", /is unconfirmed after 4 bounded removal attempts/);
 });
 
 test("a child that returns an empty report is carried as the empty kind", async () => {
@@ -78,7 +82,7 @@ test("a child that returns an empty report is carried as the empty kind", async 
 });
 
 test("a child session that cannot be created is carried as the setup-error kind with the host's message", async () => {
-  const fake = fakeCtx("report");
+  const fake = fakeCtx(USABLE_REPORT);
   fake.ctx.session.create = async () => {
     throw new Error("create failed");
   };
@@ -90,7 +94,7 @@ test("a child session that cannot be created is carried as the setup-error kind 
 });
 
 test("a session setup rejection next to a successful batch keeps both identities", async () => {
-  const fake = fakeCtx("report");
+  const fake = fakeCtx(USABLE_REPORT);
   let created = 0;
   fake.ctx.session.create = async () => {
     created += 1;
@@ -102,7 +106,33 @@ test("a session setup rejection next to a successful batch keeps both identities
   });
   assert.deepEqual(outcomes, [
     { report: null, failure: "setup-error", failureDetail: "model setup rejected: gpustack/glm-5.3-flash is not available" },
-    reportOutcome("report"),
+    reportOutcome(USABLE_REPORT),
+  ]);
+});
+
+test("a batch reply without a usable verdict is a failed batch that preserves the reply", async () => {
+  const fake = fakeCtx("Unable to read the workspace files.");
+  const outcomes = await runBatchPool(fake.ctx, new Set(), "parent", undefined, [batch("a")], ["p-a"], {});
+  assert.deepEqual(outcomes, [
+    {
+      report: null,
+      failure: "unusable",
+      failureDetail: "Unable to read the workspace files.",
+    },
+  ]);
+});
+
+test("a usable clean report counts as a completed batch", async () => {
+  const fake = fakeCtx(`No defects found.${USABLE_SUFFIX}`);
+  const outcomes = await runBatchPool(fake.ctx, new Set(), "parent", undefined, [batch("a")], ["p-a"], {});
+  assert.deepEqual(outcomes, [{ report: `No defects found.${USABLE_SUFFIX}` }]);
+});
+
+test("a report with numbered findings but no not-verified section still carries its findings", async () => {
+  const fake = fakeCtx("1. src/a.ts:9 the guard runs after the write, so the first caller persists a stale row");
+  const outcomes = await runBatchPool(fake.ctx, new Set(), "parent", undefined, [batch("a")], ["p-a"], {});
+  assert.deepEqual(outcomes, [
+    { report: "1. src/a.ts:9 the guard runs after the write, so the first caller persists a stale row" },
   ]);
 });
 
@@ -132,7 +162,7 @@ test("a failed terminal response that carries text is still not a report", async
 });
 
 test("a host rejection during the turn keeps the host's failure text as the detail and the child is still removed", async () => {
-  const fake = fakeCtx("report");
+  const fake = fakeCtx(USABLE_REPORT);
   fake.ctx.session.prompt = async () => {
     throw new Error("provider down");
   };
@@ -218,7 +248,7 @@ function deferredHost() {
         },
         wait: async () => {},
         context: async (input) => [
-          { type: "assistant", content: [{ type: "text", text: `report for ${input.sessionID}` }] },
+          { type: "assistant", content: [{ type: "text", text: childReport(input.sessionID) }] },
         ],
         interrupt: async (input) => {
           const child = children.get(input.sessionID);
@@ -255,7 +285,7 @@ function fastHost() {
         },
         wait: async () => {},
         context: async (input) => [
-          { type: "assistant", content: [{ type: "text", text: `report for ${input.sessionID}` }] },
+          { type: "assistant", content: [{ type: "text", text: childReport(input.sessionID) }] },
         ],
         interrupt: async (input) => {
           children.get(input.sessionID).interrupted += 1;
@@ -308,7 +338,7 @@ test("aborting one invocation interrupts only that invocation's children while t
     outcomesA.map((outcome) => outcome.failure),
     ["cancelled", "cancelled"],
   );
-  assert.deepEqual(outcomesB.map((outcome) => outcome.report), ["report for child-2"]);
+  assert.deepEqual(outcomesB.map((outcome) => outcome.report), [childReport("child-2")]);
   const interrupted = [...host.children.values()].filter((child) => child.interrupted > 0);
   assert.equal(interrupted.length, 1);
   assert.equal(interrupted[0].id, "child-1");
@@ -358,7 +388,7 @@ test("a removal that never confirms is retried a bounded number of times, surfac
   assert.equal(guarded.size, 0);
   assert.match(outcomes[0].unconfirmedRemoval, /is unconfirmed/);
   assert.match(outcomes[0].unconfirmedRemoval, /Recovery:/);
-  assert.equal(outcomes[0].report, "report for child-1");
+  assert.equal(outcomes[0].report, childReport("child-1"));
   assert.equal(outcomes[0].failure, undefined);
 });
 

@@ -165,8 +165,8 @@ test("the composed flow result stays partial and names the missing worker withou
     "- queue to worker: the worker process was not found in the repository",
   ].join("\n");
   const result = await finishFlowReport(flowHost(() => []).ctx, "child-1", Date.now(), report);
-  assert.ok(result.includes("Trace: partial"), result);
-  assert.ok(result.includes("the worker process was not found in the repository"), result);
+  assert.ok(result.content.includes("Trace: partial"), result);
+  assert.ok(result.content.includes("the worker process was not found in the repository"), result);
 });
 
 test("a handoff whose two sides cite one location does not count as verified on both sides", () => {
@@ -290,10 +290,10 @@ test("a repair that adds only verified handoffs does not silently close the gaps
     { type: "assistant", content: [{ type: "text", text: "## Verified handoffs\n- src/queue.ts:12 -> src/worker.ts:30" }] },
   ]);
   const result = await finishFlowReport(host.ctx, "child-1", Date.now(), original);
-  assert.ok(!result.includes("Trace: complete"), result);
-  assert.ok(result.includes("did not declare its handoffs"), result);
-  assert.ok(result.includes("The trace cannot be counted as verified."), result);
-  assert.ok(result.includes("src/queue.ts:12 -> src/worker.ts:30"), result);
+  assert.ok(!result.content.includes("Trace: complete"), result);
+  assert.ok(result.content.includes("did not declare its handoffs"), result);
+  assert.ok(result.content.includes("The trace cannot be counted as verified."), result);
+  assert.ok(result.content.includes("src/queue.ts:12 -> src/worker.ts:30"), result);
 });
 
 test("a repair that adds no verified handoffs keeps the result not verified with the gaps listed", async () => {
@@ -310,9 +310,9 @@ test("a repair that adds no verified handoffs keeps the result not verified with
     },
   ]);
   const result = await finishFlowReport(host.ctx, "child-1", Date.now(), original);
-  assert.ok(!result.includes("Trace: complete"), result);
-  assert.ok(result.includes("Trace: partial"), result);
-  assert.ok(result.includes("consumer unknown"), result);
+  assert.ok(!result.content.includes("Trace: complete"), result);
+  assert.ok(result.content.includes("Trace: partial"), result);
+  assert.ok(result.content.includes("consumer unknown"), result);
 });
 
 test("an explicit empty unresolved section with supported two-sided handoffs is reviewer-declared complete", async () => {
@@ -326,8 +326,8 @@ test("an explicit empty unresolved section with supported two-sided handoffs is 
   ].join("\n");
   assert.equal(flowVerdict(report), "traced");
   const result = await finishFlowReport(flowHost(() => []).ctx, "child-1", Date.now(), report);
-  assert.ok(result.includes("Trace: complete"), result);
-  assert.ok(result.includes("The reviewer declared this trace complete"), result);
+  assert.ok(result.content.includes("Trace: complete"), result);
+  assert.ok(result.content.includes("The reviewer declared this trace complete"), result);
 });
 
 test("flowPrompt states an incomplete entry-point search instead of a bare empty list", () => {
@@ -348,7 +348,7 @@ test("the composed flow result states an incomplete entry-point search", async (
     undefined,
     true,
   );
-  assert.ok(result.includes("Entry-point search incomplete"), result);
+  assert.ok(result.content.includes("Entry-point search incomplete"), result);
 });
 
 test("a flow grep that fails partway marks the entry-point search incomplete", async () => {
