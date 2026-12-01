@@ -266,21 +266,62 @@ test("the repair budget is one turn", () => {
   assert.equal(MAX_FLOW_REPAIRS, 1);
 });
 
-test("repairNeeded is true only for an undeclared verdict within the repair budget", () => {
+test("repairNeeded is true for an undeclared or partial verdict within the repair budget", () => {
   assert.equal(repairNeeded("undeclared", 0), true);
   assert.equal(repairNeeded("undeclared", 1), false);
   assert.equal(repairNeeded("undeclared", 2), false);
   assert.equal(repairNeeded("traced", 0), false);
-  assert.equal(repairNeeded("partial", 0), false);
+  assert.equal(repairNeeded("partial", 0), true);
+  assert.equal(repairNeeded("partial", 1), false);
 });
 
 test("flowRepairPrompt asks for only the two sections with both-side citations and what was looked for", () => {
-  const prompt = flowRepairPrompt();
+  const prompt = flowRepairPrompt("undeclared");
   assert.ok(prompt.includes(`## ${VERIFIED_HANDOFFS_HEADING}`));
   assert.ok(prompt.includes(`## ${UNRESOLVED_HANDOFFS_HEADING}`));
   assert.ok(prompt.includes("both sides"));
   assert.ok(prompt.includes("what you looked for"));
   assert.ok(prompt.includes("only"));
+  assert.ok(!prompt.includes("did not open"));
+});
+
+test("the repair for a partial trace tells the reviewer to read what it did not open before keeping a handoff unresolved", () => {
+  const prompt = flowRepairPrompt("partial");
+  assert.ok(prompt.includes(`## ${VERIFIED_HANDOFFS_HEADING}`));
+  assert.ok(prompt.includes(`## ${UNRESOLVED_HANDOFFS_HEADING}`));
+  assert.ok(prompt.includes("both sides"));
+  assert.ok(prompt.includes("what you looked for"));
+  assert.ok(prompt.includes("only"));
+  assert.ok(prompt.includes("did not open"));
+  assert.ok(prompt.includes("None"));
+});
+
+test("an empty unresolved list with a closing explanation counts as empty", () => {
+  const lines = [
+    "None. Every handoff listed above was connected by citing both sides.",
+    "None — every handoff in the traced behavior connected on both sides.",
+    "No unresolved handoffs remain: each hop above cites both sides.",
+  ];
+  for (const line of lines) {
+    const report = ["## Verified handoffs", "- src/queue.ts:12 -> src/worker.ts:30", "", "## Unresolved handoffs", line].join(
+      "\n",
+    );
+    assert.equal(flowVerdict(report), "traced", line);
+  }
+});
+
+test("a line that continues the empty marker with other words states an unresolved handoff", () => {
+  const lines = [
+    "- None broken outright. The SSE publisher delivers only within one pod (finding 4).",
+    "None at the code level — every hop above has matching artifacts on both sides.",
+    "Nothing connects src/api.ts:40 to a consumer.",
+  ];
+  for (const line of lines) {
+    const report = ["## Verified handoffs", "- src/queue.ts:12 -> src/worker.ts:30", "", "## Unresolved handoffs", line].join(
+      "\n",
+    );
+    assert.equal(flowVerdict(report), "partial", line);
+  }
 });
 
 test("composeFlowReport appends the handoff sections of the repair to the original report", () => {
@@ -362,6 +403,111 @@ test("an explicit empty unresolved section with supported two-sided handoffs is 
   assert.ok(result.content.includes("The reviewer declared this trace complete"), result);
 });
 
+const PARTIAL_REPORT = [
+  "Verdict: one hop is unconnected.",
+  "",
+  "## Findings",
+  "1. src/x.ts:9 swallows the result.",
+  "",
+  "## Verified handoffs",
+  "- src/queue.ts:12 -> src/worker.ts:30",
+  "",
+  "## Unresolved handoffs",
+  "- Backoffice UI: I did not read frontend/backoffice/src/JobsPage.tsx.",
+].join("\n");
+
+function repairableHost(turn) {
+  const prompts = [];
+  return {
+    prompts,
+    ctx: {
+      session: {
+        prompt: async (input) => {
+          prompts.push(input.text);
+        },
+        wait: async () => {},
+        context: turn,
+        interrupt: async () => {},
+      },
+    },
+  };
+}
+
+function count(text, needle) {
+  return text.split(needle).length - 1;
+}
+
+test("a partial trace gets one repair turn that tells the reviewer to read what it did not open", async () => {
+  const host = repairableHost(() => [{ type: "assistant", content: [{ type: "text", text: "I could not connect them." }] }]);
+  await finishFlowReport(host.ctx, "child-1", Date.now(), PARTIAL_REPORT);
+  assert.equal(host.prompts.length, 1);
+  assert.match(host.prompts[0], /did not open/);
+});
+
+test("a repair that connects the handoff makes the trace complete and replaces the first report's handoff sections", async () => {
+  const reply = [
+    "## Verified handoffs",
+    "- src/queue.ts:12 -> src/worker.ts:30",
+    "- JobsPage.tsx:8 -> src/api.ts:21",
+    "",
+    "## Unresolved handoffs",
+    "None.",
+  ].join("\n");
+  const host = repairableHost(() => [{ type: "assistant", content: [{ type: "text", text: reply }] }]);
+  const result = await finishFlowReport(host.ctx, "child-1", Date.now(), PARTIAL_REPORT);
+  assert.ok(result.content.includes("Trace: complete"), JSON.stringify(result));
+  assert.ok(result.content.includes("The reviewer declared this trace complete"), JSON.stringify(result));
+  assert.ok(result.content.includes("JobsPage.tsx:8 -> src/api.ts:21"), JSON.stringify(result));
+  assert.ok(!result.content.includes("did not read"), JSON.stringify(result));
+  assert.equal(count(result.content, "## Unresolved handoffs"), 1, result);
+  assert.equal(count(result.content, "## Verified handoffs"), 1, result);
+  assert.ok(result.content.includes("src/x.ts:9 swallows the result"), JSON.stringify(result));
+  assert.ok(!result.content.includes("The formatting repair did not complete"), JSON.stringify(result));
+});
+
+test("a repair that still leaves a handoff unresolved keeps the trace partial with that handoff named", async () => {
+  const reply = [
+    "## Verified handoffs",
+    "- src/queue.ts:12 -> src/worker.ts:30",
+    "",
+    "## Unresolved handoffs",
+    "- JobsPage.tsx:8 -> src/api.ts:21: searched src/api for the route, found nothing",
+  ].join("\n");
+  const host = repairableHost(() => [{ type: "assistant", content: [{ type: "text", text: reply }] }]);
+  const result = await finishFlowReport(host.ctx, "child-1", Date.now(), PARTIAL_REPORT);
+  assert.ok(result.content.includes("Trace: partial"), JSON.stringify(result));
+  assert.ok(!result.content.includes("Trace: complete"), JSON.stringify(result));
+  assert.ok(result.content.includes("searched src/api for the route, found nothing"), JSON.stringify(result));
+  assert.equal(count(result.content, "## Unresolved handoffs"), 1, result);
+});
+
+test("a partial repair that declares no handoff keeps the trace partial and the first report unchanged", async () => {
+  const host = repairableHost(() => [{ type: "assistant", content: [{ type: "text", text: "I could not connect them." }] }]);
+  const result = await finishFlowReport(host.ctx, "child-1", Date.now(), PARTIAL_REPORT);
+  assert.ok(result.content.includes("Trace: partial"), JSON.stringify(result));
+  assert.ok(result.content.includes("did not read"), JSON.stringify(result));
+  assert.ok(!result.content.includes("I could not connect them."), JSON.stringify(result));
+  assert.ok(result.content.includes("The repair reply declared no handoffs"), JSON.stringify(result));
+});
+
+test("a same-file range written as a bare line number is a second location", () => {
+  const report = [
+    "## Verified handoffs",
+    "- src/api.ts:40, body handled at :52-60",
+    "",
+    "## Unresolved handoffs",
+    "None.",
+  ].join("\n");
+  assert.equal(flowVerdict(report), "traced");
+});
+
+test("a bare line number that repeats the cited location, or a time, is not a second location", () => {
+  for (const line of ["- src/api.ts:40 -> :40", "- src/api.ts:40 runs at 10:30"]) {
+    const report = ["## Verified handoffs", line, "", "## Unresolved handoffs", "None."].join("\n");
+    assert.equal(flowVerdict(report), "undeclared", line);
+  }
+});
+
 test("flowPrompt states an incomplete entry-point search instead of a bare empty list", () => {
   const failed = flowPrompt("persist the job flow", [], true);
   assert.ok(failed.includes("entry-point search failed"), failed);
@@ -380,7 +526,7 @@ test("the composed flow result states an incomplete entry-point search", async (
     undefined,
     true,
   );
-  assert.ok(result.content.includes("Entry-point search incomplete"), result);
+  assert.ok(result.content.includes("Entry-point search incomplete"), JSON.stringify(result));
 });
 
 test("a flow grep that fails partway marks the entry-point search incomplete", async () => {

@@ -261,12 +261,19 @@ export async function finishFlowReport(
   let verdictSource = report;
   let body = report;
   let repairFailure: string | undefined;
+  let undeclaredRepair: string | undefined;
   let childMayRun = false;
-  if (repairNeeded(flowVerdict(report), 0)) {
-    const repair = await repairReply(ctx, sessionID, startedAt, flowRepairPrompt(), signal, sleep);
+  const initial = flowVerdict(report);
+  if (repairNeeded(initial, 0)) {
+    const repair = await repairReply(ctx, sessionID, startedAt, flowRepairPrompt(initial), signal, sleep);
     if (repair.text !== null) {
-      verdictSource = repair.text;
-      body = composeFlowReport(report, repair.text);
+      if (initial === "undeclared" || flowVerdict(repair.text) !== "undeclared") {
+        verdictSource = repair.text;
+        body = composeFlowReport(report, repair.text);
+      } else {
+        undeclaredRepair =
+          "The repair reply declared no handoffs; the original report is kept above unchanged and the trace stays partial.";
+      }
     } else {
       repairFailure = repair.failure;
       childMayRun = repair.childMayRun;
@@ -285,7 +292,9 @@ export async function finishFlowReport(
       ? ""
       : `\n\nThe formatting repair did not complete (${repairFailure}); the original report is kept above unchanged.`;
   return {
-    content: `${line}\n\n${shaped}${entryNote}${declared}${unverified}${disclosed}`,
+    content: `${line}\n\n${shaped}${entryNote}${declared}${unverified}${disclosed}${
+      undeclaredRepair === undefined ? "" : `\n\n${undeclaredRepair}`
+    }`,
     childMayRun,
   };
 }

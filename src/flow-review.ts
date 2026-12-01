@@ -190,6 +190,19 @@ function citations(body: string): readonly string[] {
   return [...found];
 }
 
+const LOCATION = /(?<![A-Za-z0-9_./-])((?:[A-Za-z0-9_./-]*[A-Za-z_./-])?):(\d+(?:-\d+)?)/g;
+
+function lineLocations(line: string): readonly string[] {
+  const found = new Set<string>();
+  let lastPath: string | undefined;
+  for (const match of line.matchAll(LOCATION)) {
+    const path = match[1];
+    if (path !== undefined && path !== "") lastPath = path;
+    if (lastPath !== undefined) found.add(`${lastPath}:${match[2]}`);
+  }
+  return [...found];
+}
+
 export function unresolvedHandoffs(report: string): readonly string[] | null {
   const unresolved = sectionUnder(report, UNRESOLVED_HANDOFFS_HEADING);
   if (unresolved !== null) return citations(unresolved);
@@ -200,7 +213,7 @@ export function unresolvedHandoffs(report: string): readonly string[] | null {
 
 export type FlowVerdict = "traced" | "partial" | "undeclared";
 
-const EXPLICIT_EMPTY_LINE = /^(?:[-*]\s*)?(?:none|nothing|no unresolved handoffs(?:\s+remain)?)\.*!?$/i;
+const EXPLICIT_EMPTY_LINE = /^(?:[-*]\s*)?(?:none|nothing|no unresolved handoffs(?:\s+remain)?)(?:$|[.!]|\s*[—:]\s)/i;
 
 function explicitEmptySection(body: string): boolean {
   const lines = body.split("\n").map((line) => line.trim()).filter((line) => line !== "");
@@ -212,7 +225,7 @@ export function flowVerdict(report: string): FlowVerdict {
   const verified = sectionUnder(report, VERIFIED_HANDOFFS_HEADING);
   const sides = (verified ?? "")
     .split("\n")
-    .map((line) => citations(line.trim()).length)
+    .map((line) => lineLocations(line.trim()).length)
     .filter((count) => count > 0);
   const twoSided = sides.filter((count) => count >= 2).length;
   const oneSided = sides.length - twoSided;
@@ -231,15 +244,27 @@ export function declaredCompleteNote(): string {
 export const MAX_FLOW_REPAIRS = 1;
 
 export function repairNeeded(verdict: FlowVerdict, repairsSoFar: number): boolean {
-  return verdict === "undeclared" && repairsSoFar < MAX_FLOW_REPAIRS;
+  return verdict !== "traced" && repairsSoFar < MAX_FLOW_REPAIRS;
 }
 
-export function flowRepairPrompt(): string {
-  return [
-    "Your previous reply did not declare its handoffs under the two required headings, so the trace cannot be counted as verified.",
+export function flowRepairPrompt(verdict: FlowVerdict = "undeclared"): string {
+  const sections = [
     "Reply with only the two sections below, in this order, and nothing else.",
     `Under a "## ${VERIFIED_HANDOFFS_HEADING}" heading, list every handoff you relied on, citing the path:line on both sides that connects them.`,
     `Under a "## ${UNRESOLVED_HANDOFFS_HEADING}" heading, list every handoff you could not connect, with what you looked for.`,
+  ];
+  if (verdict === "partial") {
+    return [
+      "Your report leaves handoffs unresolved or cited on one side only, so the trace counts as partial.",
+      "You still have the read, glob, and grep tools.",
+      "For each unresolved handoff, read the files you said you did not open and look for the evidence before you keep it unresolved.",
+      ...sections,
+      "When no handoff is left unresolved, write only the word None under that heading.",
+    ].join("\n");
+  }
+  return [
+    "Your previous reply did not declare its handoffs under the two required headings, so the trace cannot be counted as verified.",
+    ...sections,
   ].join("\n");
 }
 
@@ -252,5 +277,19 @@ export function composeFlowReport(original: string, repair: string): string {
     sections.push(trimmed === "" ? `## ${heading}` : `## ${heading}\n${trimmed}`);
   }
   if (sections.length === 0) return original;
-  return [original, ...sections].join("\n\n");
+  return [withoutHandoffSections(original), ...sections].join("\n\n");
+}
+
+function withoutHandoffSections(report: string): string {
+  const kept: string[] = [];
+  let skipping = false;
+  for (const line of report.split("\n")) {
+    if (headingOf(line) !== null) {
+      skipping = true;
+      continue;
+    }
+    if (skipping && /^#{1,6}\s/.test(line.trim())) skipping = false;
+    if (!skipping) kept.push(line);
+  }
+  return kept.join("\n").trimEnd();
 }

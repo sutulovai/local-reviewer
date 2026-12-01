@@ -18,6 +18,7 @@ Measured on a small model, one run being one observation. Full reports are kept 
 | Findings on unfamiliar repositories hold | The records hold 12 findings on two repositories never reviewed before, all claimed and recomputed; the published 13 of 14 is unreconciled (no local record identifies the extra findings). None refuted |
 | The reviewer reports a limit that contradicts a spec as one finding | 6 of 6 saved runs across two series name the conflict; the published 5 of 6 is unreconciled — every limitation record shows the tool called |
 | An unattended session follows the long-review instruction | 2 of 2 called again with all batches and said why |
+| An explicitly empty unresolved list is counted as empty | Replay of 35 saved live flow reports (2026-12-01, `zai-coding-plan/glm-5.3-flash`, one application repository) through the verdict rule: 0 complete before the `flow-trace-verdict-repair` change, 6 after it, with no model turn. The other 29 stay partial (7 declare no unresolved section, 22 list gaps) and now receive the one repair turn; whether that turn produces a complete trace is not measured |
 | A secret is reported without its value | 8 of 8 across two series; value absent from every result |
 | Batching widens coverage | A 438-path diff: 6 paths cited by one session, 52 to 69 by batches |
 | The caller finishes the tool call | Improved by the tool description; still not 100 percent. In one run of the last 39 the calling session never invoked the tool and reported the failure
@@ -25,6 +26,7 @@ Measured on a small model, one run being one observation. Full reports are kept 
 
 ## What is not proven
 
+- **The partial-trace repair turn.** Its message, the section replacement and the unchanged-verdict fallback are proven with a host double only. No live run has shown that the reviewer reads the files it said it did not open, or that the turn raises the number of complete traces.
 - **Repeatable findings.** On two real bug-fix commits every run of five named the break while the finding count moved between 2 and 5. On a reverted lint fix, runs went from 7 of 15 pooled over series G, J and K to 5 of 7 (L), 9 of 10 (M) and 10 of 10 (N) once the reviewer was shown the project's check commands; on a reverted test de-flake fix 2 of 10 runs named only part of the bug.
 - **Recall on unfamiliar code.** Repeating four commits of two repositories with one run each matched 8 of 13 findings by count, not by a check against the code, against an earlier series whose records hold 12 confirmed findings; two real defects on one commit were missed. One run each, so this is a signal for repeat runs, not a rate.
 - **Absence.** A reverted fix whose effect is only that something is missing is reported in 4 of 6 self-review pairs; the other two show document drift instead.
