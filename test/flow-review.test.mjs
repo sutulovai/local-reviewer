@@ -7,6 +7,7 @@ import { test } from "node:test";
 
 const {
   flowPrompt,
+  entryPointsInput,
   unresolvedHandoffs,
   flowVerdict,
   traceLine,
@@ -94,6 +95,37 @@ test("prompt requires a wrong outcome for every finding and routes the rest to t
   assert.ok(prompt.includes("hardening"));
   assert.ok(prompt.includes("style remark"));
   assert.ok(prompt.includes("never number"));
+});
+
+test("entryPointsInput returns nothing when the input has no entryPoints", () => {
+  assert.equal(entryPointsInput({ flow: "behavior" }), undefined);
+  assert.equal(entryPointsInput({}), undefined);
+});
+
+test("entryPointsInput accepts path:line values next to a flow", () => {
+  assert.deepEqual(entryPointsInput({ flow: "behavior", entryPoints: ["src/a.ts:10", "b.py:1", "src/a.ts:10"] }), {
+    ok: true,
+    points: ["src/a.ts:10", "b.py:1"],
+  });
+});
+
+test("entryPointsInput rejects an invalid list with a reason", () => {
+  const rejected = (input) => entryPointsInput(input);
+  assert.equal(rejected({ entryPoints: ["a.py:1"] }).reason, "entryPoints requires flow");
+  assert.equal(rejected({ flow: "b", entryPoints: [] }).reason, "entryPoints must hold at least one path:line");
+  assert.equal(rejected({ flow: "b", entryPoints: "a.py:1" }).reason, "entryPoints must hold at least one path:line");
+  assert.equal(
+    rejected({ flow: "b", entryPoints: ["a.py:1", "a.py"] }).reason,
+    'entryPoints entries must be path:line with a positive line; got "a.py"',
+  );
+  assert.equal(
+    rejected({ flow: "b", entryPoints: ["a.py:0"] }).reason,
+    'entryPoints entries must be path:line with a positive line; got "a.py:0"',
+  );
+  assert.equal(
+    rejected({ flow: "b", entryPoints: Array.from({ length: 31 }, (_, index) => `a.py:${index + 1}`) }).reason,
+    "entryPoints accepts at most 30 path:line values",
+  );
 });
 
 test("unresolvedHandoffs returns only the unresolved citations when both sections exist", () => {

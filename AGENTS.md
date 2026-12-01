@@ -10,7 +10,7 @@ This project builds a local plugin for diff and whole-flow reviews. The first ch
 | Compare reviewer output, tune a prompt, or add a quality case | [review-quality](.agents/skills/review-quality/SKILL.md) |
 | Update the local reference checkouts and judge what to borrow | [reference-digest](.agents/skills/reference-digest/SKILL.md) |
 
-These instructions also work by opening the linked files directly. The coordinator owns integration and verifies worker receipts. Ask the operator before spending model credits. Use `main` as the working branch; commit or push only when requested.
+These instructions also work by opening the linked files directly. The coordinator owns integration and verifies worker receipts. Ask the operator before spending model credits. Use `main` as the working branch; commit or push only when requested. After a commit or push, rebuild the plugin with `npm run build` and restart the OpenCode daemon (`opencode serve --service`) — it loads the plugin by local path from `~/.config/opencode/opencode.json` and keeps previously imported `dist/` modules cached until restart, so a rebuild alone leaves every running daemon on the old build.
 
 ## Specs and verification
 

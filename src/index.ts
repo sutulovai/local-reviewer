@@ -7,6 +7,8 @@ import { commentRulePresent } from "./comment-rule.js";
 import {
   composeFlowReport,
   declaredCompleteNote,
+  MAX_FLOW_ENTRY_POINTS,
+  entryPointsInput,
   findFlowEntryPoints,
   flowPrompt,
   flowRepairPrompt,
@@ -294,7 +296,7 @@ export const REVIEW_TOOL_DESCRIPTION =
   "do not read, grep, or glob the repository to review it yourself; this tool is the only way to get the restricted review. " +
   "Call it whenever the user asks to review the current changes, the diff, or the working tree. " +
   "When the user asks to review or trace a named behavior, feature, request path, or job end to end " +
-  "rather than the current changes, call it with flow set to the user's description of that behavior. " +
+  "rather than the current changes, call it with flow set to the user's description of that behavior; when you already know the entry point, also pass it in entryPoints as path:line. " +
   "When the result asks how many batches to review, put the question to the user and call the tool again " +
   "with the user's answer as the batches input (a number, or \"all\"); do not answer it yourself. " +
   `${UNATTENDED_BATCHES_INSTRUCTION} ` +
@@ -324,6 +326,14 @@ export default Plugin.define({
           type: "object",
           properties: {
             flow: { type: "string", description: "The behavior to trace end to end, in the user's words." },
+            entryPoints: {
+              type: "array",
+              minItems: 1,
+              maxItems: MAX_FLOW_ENTRY_POINTS,
+              items: { type: "string" },
+              description:
+                "Known entry points for flow, each as path:line. When set, the keyword search is skipped and these are the candidates.",
+            },
             batches: {
               anyOf: [{ type: "integer", minimum: 1 }, { type: "string", enum: ["all"] }],
               description:
@@ -344,6 +354,8 @@ export default Plugin.define({
             let coverage: string | undefined;
             const budget = preflightBudget();
             if (signal?.aborted) return abortedReviewResult(CANCELLED_REVIEW_HEADLINE, inputs, coverage);
+            const pinned = entryPointsInput(input);
+            if (pinned?.ok === false) return abortedReviewResult(`Review failed: ${pinned.reason}.`, inputs, coverage);
             try {
             let prompt: string;
             let entrySearchIncomplete = false;
@@ -477,7 +489,10 @@ export default Plugin.define({
               }
             } else {
               if (signal?.aborted) return abortedReviewResult(CANCELLED_REVIEW_HEADLINE, inputs, coverage);
-              const entrySearch = await findFlowEntryPoints(ctx.location.directory, flow);
+              const entrySearch =
+                pinned === undefined
+                  ? await findFlowEntryPoints(ctx.location.directory, flow)
+                  : { candidates: pinned.points, incomplete: false };
               if (signal?.aborted) return abortedReviewResult(CANCELLED_REVIEW_HEADLINE, inputs, coverage);
               entrySearchIncomplete = entrySearch.incomplete;
               prompt = flowPrompt(flow, entrySearch.candidates, entrySearch.incomplete);

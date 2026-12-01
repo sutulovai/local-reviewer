@@ -324,6 +324,47 @@ test("a flow review through the registered tool delivers the trace from the rest
   }
 });
 
+test("pinned entry points reach the child prompt without a keyword match and start no search", async () => {
+  const { root, checkout } = await diffFixture();
+  try {
+    const host = hostDouble(checkout, [FLOW_REPORT]);
+    const { reviewTool } = await setupPlugin(host.ctx);
+    const review = reviewTool.execute(
+      { flow: "zzzz qqqq behavior", entryPoints: ["calc.py:1"] },
+      { sessionID: "caller-1", signal: new AbortController().signal },
+    );
+    const childId = await waitFor(() => [...host.children.values()].find((child) => child.started)?.id);
+    const prompt = host.children.get(childId).promptTexts[0];
+    assert.match(prompt, /Candidate entry points supplied by the caller:\n- calc\.py:1/);
+    assert.doesNotMatch(prompt, /No candidate entry points were found/);
+    host.resolveChild(childId);
+    const result = await review;
+    assert.match(result.content, /Trace: complete/);
+    assert.doesNotMatch(result.content, /Entry-point search incomplete/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("an invalid entryPoints list fails the review before any child session starts", async () => {
+  const { root, checkout } = await diffFixture();
+  try {
+    const host = hostDouble(checkout, [FLOW_REPORT]);
+    const { reviewTool } = await setupPlugin(host.ctx);
+    for (const [input, reason] of [
+      [{ entryPoints: ["calc.py:1"] }, /Review failed: entryPoints requires flow/],
+      [{ flow: "add", entryPoints: ["calc.py"] }, /Review failed: entryPoints entries must be path:line/],
+      [{ flow: "add", entryPoints: [] }, /Review failed: entryPoints must hold at least one path:line/],
+    ]) {
+      const result = await reviewTool.execute(input, { sessionID: "caller-1", signal: new AbortController().signal });
+      assert.match(result.content, reason, JSON.stringify(input));
+    }
+    assert.equal(host.children.size, 0, "a child session started for an invalid entryPoints list");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 async function twoFileFixture() {
   const root = await mkdtemp(path.join(tmpdir(), "local-reviewer-hooks-"));
   const checkout = path.join(root, "checkout");

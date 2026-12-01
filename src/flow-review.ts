@@ -46,6 +46,31 @@ export function flowEntryPoints(request: string, grepOutput: string): readonly s
   return [...source, ...prose].slice(0, MAX_FLOW_ENTRY_POINTS);
 }
 
+const PINNED_ENTRY_POINT = /^[^\s:]+:[1-9]\d*$/;
+
+export type EntryPointsInput =
+  | { readonly ok: true; readonly points: readonly string[] }
+  | { readonly ok: false; readonly reason: string };
+
+export function entryPointsInput(input: unknown): EntryPointsInput | undefined {
+  if (typeof input !== "object" || input === null) return undefined;
+  const { entryPoints, flow } = input as { entryPoints?: unknown; flow?: unknown };
+  if (entryPoints === undefined) return undefined;
+  if (typeof flow !== "string" || flow === "") return { ok: false, reason: "entryPoints requires flow" };
+  if (!Array.isArray(entryPoints) || entryPoints.length === 0) {
+    return { ok: false, reason: "entryPoints must hold at least one path:line" };
+  }
+  if (entryPoints.length > MAX_FLOW_ENTRY_POINTS) {
+    return { ok: false, reason: `entryPoints accepts at most ${MAX_FLOW_ENTRY_POINTS} path:line values` };
+  }
+  for (const entry of entryPoints) {
+    if (typeof entry !== "string" || !PINNED_ENTRY_POINT.test(entry)) {
+      return { ok: false, reason: `entryPoints entries must be path:line with a positive line; got "${String(entry)}"` };
+    }
+  }
+  return { ok: true, points: [...new Set(entryPoints as string[])] };
+}
+
 function gitNoMatches(error: unknown): boolean {
   return (error as { code?: unknown }).code === 1;
 }
