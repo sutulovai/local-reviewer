@@ -545,7 +545,7 @@ test("the batches question result opens with the coverage line and asks exactly 
   assert.ok(result.content.includes("- src/p"), result.content);
   assert.ok(result.content.includes("- src/q"), result.content);
   assert.ok(result.content.includes("- src/r"), result.content);
-  assert.ok(result.content.includes("20 minutes"), result.content);
+  assert.ok(result.content.includes("about 40 minutes (20 minutes per batch, 3 batches, 2 running at once)"), result.content);
   assert.equal((result.content.match(/\?/g) ?? []).length, 1, result.content);
   assert.ok(result.content.includes("all of them"), result.content);
 });

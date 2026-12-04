@@ -118,7 +118,7 @@ async function fixture() {
   return { root, checkout };
 }
 
-// EXTERNAL: the plugin's own review budget is 600000 ms and observed flow tool calls take up to 240000 ms, so the live flow test allows 480000 ms.
+// EXTERNAL: observed flow tool calls take up to 240000 ms, so the live flow test allows 480000 ms; a slower review is cut here, before the plugin's own timeout.
 const FLOW_TEST_TIMEOUT_MS = 480_000;
 const options = { timeout: FLOW_TEST_TIMEOUT_MS, skip: model === undefined ? "LOCAL_REVIEWER_LIVE_MODEL is not set" : false };
 

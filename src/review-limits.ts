@@ -1,6 +1,6 @@
 import type { ReviewInput } from "./review-selection.js";
 
-export const REVIEW_TIMEOUT_MS = 600_000;
+export const REVIEW_TIMEOUT_MS = 1_200_000;
 
 export const CREATE_TIMEOUT_MS = 30_000;
 

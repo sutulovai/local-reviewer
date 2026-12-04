@@ -7,6 +7,7 @@ import {
   findingCitation,
 } from "./report-shape.js";
 import { NO_FINDINGS_LINE } from "./review-prompt.js";
+import { REVIEW_TIMEOUT_MS } from "./review-limits.js";
 import type { PreflightBudget, ReviewInput } from "./review-selection.js";
 
 export const MAX_CONCURRENT_BATCHES = 3;
@@ -56,7 +57,8 @@ export function batchesQuestionResult(
   batches: readonly ReviewBatch[],
   concurrency: number,
 ): { readonly content: string } {
-  const minutes = Math.ceil(batches.length / concurrency) * 10;
+  const minutesPerBatch = REVIEW_TIMEOUT_MS / 60_000;
+  const minutes = Math.ceil(batches.length / concurrency) * minutesPerBatch;
   return {
     content: [
       coverage,
@@ -66,7 +68,7 @@ export function batchesQuestionResult(
       `The review would run ${batches.length} batches:`,
       ...batches.map((batch) => `- ${batch.name}`),
       "",
-      `Worst-case time: about ${minutes} minutes (ten minutes per batch, ${batches.length} batches, ${concurrency} running at once).`,
+      `Worst-case time: about ${minutes} minutes (${minutesPerBatch} minutes per batch, ${batches.length} batches, ${concurrency} running at once).`,
       "",
       UNATTENDED_BATCHES_INSTRUCTION,
     ].join("\n"),

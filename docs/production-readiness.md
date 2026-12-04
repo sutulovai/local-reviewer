@@ -39,7 +39,7 @@ Measured on a small model, one run being one observation. Full reports are kept 
 Recorded as open questions in the archived design.
 
 1. Decided 2026-11-28: the comment rule applies only where the repository's own instructions require a reason for comments; elsewhere comments are not judged and the result says so.
-2. Decided 2026-11-28: the tool asks before a long review instead of capping one. A diff planned for more than five batches returns the coverage line, the batch names, a worst-case estimate, and one question; the answer (a number, or "all") selects the batches that run. The limit stays ten minutes per batch; 35 serial batches took 49 minutes.
+2. Decided 2026-11-28: the tool asks before a long review instead of capping one. A diff planned for more than five batches returns the coverage line, the batch names, a worst-case estimate, and one question; the answer (a number, or "all") selects the batches that run. The limit is twenty minutes per batch (raised from ten on 2026-12-04 after 41 of 473 queued flow reviews timed out); 35 serial batches took 49 minutes under the old limit.
 4. Decided 2026-11-28: before a review of more than five batches the tool asks; an unattended session answers it with all batches and says so.
 5. Decided 2026-11-28 (audit remediation S4): the plugin supports developer-controlled local checkouts only. Plugin-side reads and Git settings are constrained, and the documentation states this is not a sandbox for hostile repositories.
 6. Decided 2026-11-28 (audit remediation R5): where the repository sets no comment rule the plugin skips comment grading and comment lists; a caller failure or a spec violation demonstrated independently of comment grading is reported as a behavior finding.
